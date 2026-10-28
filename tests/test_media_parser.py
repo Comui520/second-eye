@@ -25,3 +25,14 @@ def test_known_detail_images_without_media_container_exclude_recommendations():
     items = extract_media_candidates('''<main><img class="ant-image-img" src="https://a/bao/uploaded/one.jpg">
       <aside><img class="ant-image-img" src="https://a/bao/uploaded/ad.jpg"></aside></main>''')
     assert len(items) == 1
+
+
+def test_current_goofish_main_container_preserves_media_without_importing_ads():
+    items = extract_media_candidates('''<div class="item-main-container--fixture">
+      <div class="item-slider--fixture">
+        <img class="ant-image-img" src="https://cdn.example/product.jpg">
+        <video src="https://cdn.example/product.mp4"></video>
+      </div><div class="item-main-info--fixture"><span class="desc--fixture">商品</span></div>
+    </div><aside><img class="ant-image-img" src="https://cdn.example/ad.jpg"></aside>''')
+    assert [item.kind for item in items] == ["image", "video"]
+    assert all("ad.jpg" not in item.url for item in items)

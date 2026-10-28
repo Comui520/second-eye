@@ -416,6 +416,16 @@ def test_changed_model_configuration_does_not_submit_old_queued_request(session_
         assert provider.requirement_calls == 0
         with session_factory() as session:
             assert session.get(TaskRun, run_id).state == "deferred"
+        # A configuration change only drains the old run. Later runs must use
+        # the new model and complete without requiring a task edit/version bump.
+        for _ in range(2):
+            resumed_id = controller.submit(task.id)
+            pump(controller, current)
+            with session_factory() as session:
+                resumed = session.get(TaskRun, resumed_id)
+                assert resumed.state == "completed"
+                assert not resumed.cursor.get("remaining_ids")
+        assert provider.requirement_calls == 1
     finally:
         controller.stop(2)
 

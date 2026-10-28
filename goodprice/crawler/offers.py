@@ -41,7 +41,7 @@ def _claim(raw, source, now, evidence_id, scope=None):
 def parse_offer_candidates(html: str) -> list[OfferCandidate]:
     now = datetime.now(timezone.utc)
     soup = BeautifulSoup(html, "html.parser")
-    root = soup.select_one("[data-item-detail], main, [class*='detail-container--']")
+    root = soup.select_one("[data-item-detail], [class*='item-main-info--'], main, [class*='detail-container--']")
     result = []
     if root:
         description = root.select_one("[data-item-description], " + sel.DETAIL_DESC)
@@ -71,9 +71,34 @@ def parse_offer_candidates(html: str) -> list[OfferCandidate]:
                 continue
         if not nodes:
             price = root.select_one("[data-item-price], " + sel.DETAIL_PRICE_RANGE)
+            ambiguous = False
+            if price is None:
+                # Current Goofish single-product layout. Never borrow prices
+                # from recommendations or attest an unobserved SKU identity.
+                info = root if any("item-main-info--" in c for c in root.get("class", [])) else root.select_one("[class*='item-main-info--']")
+                prices = [p for p in info.select("[class*='tips--'] [class*='value--'] [class*='price--']")
+                          if not p.find_parent(["aside", "nav"]) and not p.find_parent(attrs={"data-recommend": True})] if info else []
+                if prices:
+                    price = prices[0]
+                    ambiguous = len(prices) != 1 or bool(info.select("[class*='sku--'], [class*='sku-'], [data-sku-selector]")) or bool(re.search("选择规格|多规格|选择型号|选择容量", info.get_text(" ", strip=True)))
             if price or global_claims:
+                claim = _claim(price.get_text(" ", strip=True) if price else "", "dom", now, "detail:price")
+                context = price.find_parent(class_=re.compile(r"tips--")) if price else None
+                if context:
+                    text = context.get_text(" ", strip=True)[:1000]
+                    contextual = _claim(text, "dom", now, "detail:price")
+                    if contextual.kind == "inquiry":
+                        claim = _claim(claim.text + "；价格面议", "dom", now, "detail:price")
+                    elif contextual.kind == "range_or_from":
+                        span = re.search(r"\d+(?:\.\d{1,2})?\s*[-~至]\s*\d+(?:\.\d{1,2})?", text)
+                        stable = span.group(0) if span else claim.text + "起"
+                        claim = _claim(stable, "dom", now, "detail:price")
+                    elif re.search("询价|面议|定金|订金|首付|月供|另加|另付", text):
+                        claim = replace(claim, kind="unknown", amount_cents=None, text=claim.text + "；价格上下文需核验")
+                if ambiguous:
+                    claim = replace(claim, kind="unknown", amount_cents=None, evidence_id="truncated", text="多个主价格或规格身份待核验")
                 result.append(OfferCandidate("default", {}, "unknown", (
-                    _claim(price.get_text(" ", strip=True) if price else "", "dom", now, "detail:price"),
+                    claim,
                     *global_claims), "默认商品"))
     if not result:
         products = []

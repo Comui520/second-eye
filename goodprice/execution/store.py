@@ -56,7 +56,7 @@ class ExecutionStore:
             TaskRun.state.in_(("deferred", "failed")), TaskRun.kind == kind, TaskRun.target_id == target_id,
             TaskRun.id.not_in(used)).order_by(TaskRun.id.desc()).first()
         if previous:
-            run.cursor = {**{k: v for k, v in previous.cursor.items() if k not in {"_draining", "_http_attempts"}}, "resume_run_id": previous.id}
+            run.cursor = {**{k: v for k, v in previous.cursor.items() if k not in {"_draining", "_drain_reason", "_http_attempts"}}, "resume_run_id": previous.id}
         session.add(run)
         session.flush()
         if room:

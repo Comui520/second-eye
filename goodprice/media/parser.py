@@ -9,7 +9,7 @@ from goodprice.media.types import MediaCandidate
 
 def extract_media_candidates(html: str) -> list[MediaCandidate]:
     soup = BeautifulSoup(html, "html.parser")
-    root = soup.select_one("[data-item-detail], main, [class*='detail-container']")
+    root = soup.select_one("[data-item-detail], [class*='item-main-container--'], main, [class*='detail-container']")
     if root is None:
         return []
     container = root.select_one("[data-item-media], [class*='item-slider'], [class*='main-media']")

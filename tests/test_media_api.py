@@ -72,3 +72,48 @@ def test_busy_media_returns_retryable_response_without_model_or_network(session_
     response = TestClient(app, raise_server_exceptions=False).get(f"/media/{asset.id}")
     assert response.status_code == 503
     assert response.headers["retry-after"] == "5"
+
+
+def test_evicted_image_is_downloaded_again_but_unsafe_paths_are_rejected(
+    session_factory, base_settings, tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+
+    from goodprice.media.types import MediaEvidence
+
+    app = build_app(base_settings, session_factory, with_scheduler=False)
+    root = base_settings.data_root / "media-cache"
+    root.mkdir(parents=True, exist_ok=True)
+    restored = root / "restored.jpg"
+    restored.write_bytes(b"restored jpeg")
+    calls = []
+
+    @contextmanager
+    def download(self, candidates, settings):
+        calls.append(candidates[0].key)
+        yield [MediaEvidence("restored", "image", "digest", restored)], ()
+
+    monkeypatch.setattr("goodprice.media.processing.MediaProcessor.session", download)
+    with session_factory() as session:
+        listing = Listing(platform="x", external_id="evicted", title="x", url="x", price=1)
+        session.add(listing)
+        session.flush()
+        asset = MediaAsset(listing_id=listing.id, key="evicted", kind="image",
+            source_url="https://cdn.example/image.jpg", relative_path="evicted.jpg", status="ready")
+        unsafe = MediaAsset(listing_id=listing.id, key="unsafe", kind="image",
+            source_url=asset.source_url, relative_path=str(tmp_path / "outside.jpg"), status="ready")
+        frame = MediaAsset(listing_id=listing.id, key="frame", kind="frame",
+            relative_path="evicted-frame.jpg", status="ready")
+        session.add_all([asset, unsafe, frame])
+        session.commit()
+    client = TestClient(app)
+    response = client.get(f"/media/{asset.id}")
+    assert response.status_code == 200
+    assert response.content == b"restored jpeg"
+    assert calls == ["evicted"]
+    with session_factory() as session:
+        assert session.get(MediaAsset, asset.id).relative_path == "restored.jpg"
+    assert client.get(f"/media/{asset.id}").status_code == 200
+    assert client.get(f"/media/{unsafe.id}").status_code == 404
+    assert client.get(f"/media/{frame.id}").status_code == 404
+    assert calls == ["evicted"]

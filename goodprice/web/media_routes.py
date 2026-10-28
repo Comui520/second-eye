@@ -74,7 +74,14 @@ def media_file(asset_id: int, request: Request):
             raise HTTPException(404, "证据文件不可用或已清理")
         if asset.relative_path:
             try:
-                return _pinned_response(budget, budget.root / asset.relative_path)
+                with budget.state.lock:
+                    path = budget.checked(budget.root / asset.relative_path)
+                    if path.suffix != ".jpg" or (path.exists() and not path.is_file()):
+                        raise ValueError()
+                    if path.is_file():
+                        return _pinned_response(budget, path)
+                    # Eviction removes cache files without clearing database
+                    # references. A missing safe image can be fetched below.
             except ValueError:
                 raise HTTPException(404, "证据文件不可用或已清理") from None
     # Viewing an image does not require vision to be enabled or configured.
