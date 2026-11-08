@@ -10,7 +10,8 @@
     <option value="satisfaction" {{ 'selected' if sort == 'satisfaction' }}>按满足程度</option>
     <option value="price_asc" {{ 'selected' if sort == 'price_asc' }}>价格升序</option>
     <option value="price_desc" {{ 'selected' if sort == 'price_desc' }}>价格降序</option>
-    <option value="newest" {{ 'selected' if sort == 'newest' }}>最新</option>
+    <option value="newest" {{ 'selected' if sort == 'newest' }}>最新发现</option>
+    <option value="published" {{ 'selected' if sort == 'published' }}>最新发布</option>
   </select>
   <select name="show" class="border rounded px-3 py-2" onchange="this.form.submit()">
     <option value="active" {{ 'selected' if show == 'active' }}>在售</option>
@@ -25,7 +26,14 @@
     <option value="pending" {{ 'selected' if price_state == 'pending' }}>价格待确认</option>
   </select>
   <button class="btn btn-primary">筛选</button>
+  <select name="published_within" aria-label="发布时间" class="border rounded px-3 py-2" onchange="this.form.submit()">
+    <option value="">不限发布时间</option>
+    {% for minutes, label in [(10, '10分钟内'), (30, '30分钟内'), (60, '1小时内'), (1440, '1天内')] %}
+    <option value="{{ minutes }}" {{ 'selected' if published_within == minutes }}>{{ label }}发布</option>
+    {% endfor %}
+  </select>
 </form>
+<p class="text-xs text-gray-500 mb-3">发布时间由平台提供，未知时间不计入时间筛选。抓取周期、平台索引和分析队列会影响发现与通知时延。</p>
 {% if running_ids %}
 <div id="list-poller" hx-get="{{ partial_url }}" hx-trigger="every 10s" hx-target="#listings-grid" hx-swap="outerHTML"></div>
 {% endif %}

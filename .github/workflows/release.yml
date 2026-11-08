@@ -1,4 +1,4 @@
-name: Release image
+name: Release
 
 on:
   push:
@@ -93,4 +93,67 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  windows:
+    name: Build Windows distribution
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install pinned Inno Setup compiler
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe' -OutFile $installer
+          $expected = '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0'
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $compilerRoot = Join-Path $env:RUNNER_TEMP 'inno'
+          $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR="' + $compilerRoot + '"'
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru -WindowStyle Hidden
+          $process.WaitForExit()
+          if ($process.ExitCode -ne 0) { throw 'Inno Setup installation failed' }
+          "INNO_COMPILER=$compilerRoot\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build and validate frozen runtime
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -InnoCompiler $env:INNO_COMPILER
+      - name: Preserve Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-distribution
+          compression-level: 0
+          path: |
+            dist/windows/SecondEye-*.zip
+            dist/windows/SecondEye-*-setup.exe
+            dist/windows/SHA256SUMS.txt
+
+  publish:
+    name: Publish release downloads
+    needs: [docker, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-distribution
+          path: release-assets
+      - name: Publish matching tag and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          project_version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          test "$version" = "$project_version"
+          if ! gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "SecondEye $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+          fi
+          gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 

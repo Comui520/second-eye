@@ -1,6 +1,7 @@
 import hashlib
 import json
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -30,6 +31,7 @@ def _run(tool, args, timeout):
     try:
         result = subprocess.run([binary, *args], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, timeout=max(.01, timeout),
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                                 check=True, text=True, encoding="utf-8")
     except subprocess.TimeoutExpired:
         raise MediaDecodeError("媒体解码超时") from None

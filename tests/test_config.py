@@ -13,8 +13,10 @@ def test_settings_env_overrides(monkeypatch):
 def test_settings_defaults():
     settings = Settings(_env_file=None)
     assert settings.app_name == "闲鱼盯价助手"
-    assert settings.default_crawl_interval_minutes == 20
-    assert settings.default_crawl_jitter_minutes == 10
+    assert settings.default_crawl_interval_minutes == 5
+    assert settings.default_crawl_jitter_minutes == 0
+    assert settings.xianyu_search_backend == "auto"
+    assert settings.xianyu_search_pages == 2
 
 
 def test_llm_and_vision_defaults():

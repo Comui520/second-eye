@@ -18,6 +18,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
+
+def publication_time(value):
+    from datetime import timedelta, timezone
+
+    if value is None:
+        return "发布时间未知"
+    return value.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=8))).strftime("%m-%d %H:%M")
+
+
+templates.env.filters["publication_time"] = publication_time
+
 PAGE_SIZE = 100
 
 
@@ -26,12 +37,12 @@ def _optional_int(value: str) -> Optional[int]:
     return int(value) if str(value).isascii() and str(value).isdigit() else None
 
 
-def _apply_listing_filters(query, *, task_id, show, sort, price_state="all"):
+def _apply_listing_filters(query, *, task_id, show, sort, price_state="all", published_within=None):
     """列表页 / 加载更多 / API 共用的过滤与排序，避免三处 if/elif 语义分叉。
 
     show 的取值由模板下拉决定；未知值（含 "all"）不追加过滤条件。
     """
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     from goodprice.models import Listing, ListingOffer, WatchTask
 
@@ -45,6 +56,10 @@ def _apply_listing_filters(query, *, task_id, show, sort, price_state="all"):
         query = query.filter(Listing.blocked.is_(True))
     elif show == "unseen":
         query = query.filter(Listing.status == "unseen")
+    if published_within is not None:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        query = query.filter(Listing.published_at >= now-timedelta(minutes=published_within),
+                             Listing.published_at <= now+timedelta(seconds=5))
     version = select(WatchTask.version).where(WatchTask.id == Listing.task_id).correlate(Listing).scalar_subquery()
     if price_state in {"exact", "pending"}:
         exact = select(ListingOffer.id).where(ListingOffer.listing_id == Listing.id,
@@ -53,6 +68,8 @@ def _apply_listing_filters(query, *, task_id, show, sort, price_state="all"):
         query = query.filter(exact if price_state == "exact" else ~exact)
     valid = and_(Listing.offer_verified_until > datetime.now(timezone.utc),
                  Listing.offer_price_cents.is_not(None), Listing.offer_task_version == version)
+    if sort == "published":
+        return query.order_by(Listing.published_at.desc().nullslast(), Listing.first_seen_at.desc(), Listing.id.desc())
     query = query.order_by(case((valid, 0), else_=1))
     price = case((valid, Listing.offer_price_cents), else_=None)
     if sort == "price_asc":
@@ -83,7 +100,7 @@ class TaskCreate(BaseModel):
     condition_requirement: str = ""
     min_condition_score: int = Field(default=0, ge=0, le=SCORE_MAX)
     platform: str = "xianyu"
-    interval_minutes: int = Field(default=20, ge=1)
+    interval_minutes: int | None = Field(default=None, ge=1)
     fetch_detail: bool = True
     enabled: bool = True
 
@@ -165,7 +182,7 @@ def _present_recent(request, rows):
 
 @router.get("/tasks", response_class=HTMLResponse)
 def tasks_page(request: Request):
-    task_service, _ = _services(request)
+    task_service, settings_service = _services(request)
     tasks = task_service.list_tasks()
     running_ids = request.app.state.guard.running_ids()
     queued_ids = _queued_ids(request)
@@ -185,6 +202,7 @@ def tasks_page(request: Request):
             "status": status,
             "items": items,
             "active": "tasks",
+            "default_interval_minutes": settings_service.get().default_crawl_interval_minutes,
         },
     )
 
@@ -335,7 +353,7 @@ def create_task_form(
     exclude_words: str = Form(""),
     condition_requirement: str = Form(""),
     min_condition_score: int = Form(0),
-    interval_minutes: int = Form(20),
+    interval_minutes: int | None = Form(None),
     fetch_detail: Optional[int] = Form(None),
     enabled: Optional[int] = Form(None),
 ):
@@ -500,7 +518,8 @@ def listings_page(
         query = session.query(Listing)
         tasks = session.query(WatchTask).order_by(WatchTask.id).all()
         task_id_int = task_id
-        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort, price_state=context.price_state)
+        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort,
+            price_state=context.price_state, published_within=context.published_within)
         query = query.offset(offset)
         listings = query.limit(context.loaded).all()
         from goodprice.services.offer_pipeline import present_listings
@@ -529,12 +548,14 @@ def listings_page(
             "sort": sort,
             "show": show,
             "price_state": context.price_state,
+            "published_within": context.published_within,
             "partial_url": partial_url,
             "notify_counts": notify_counts,
             "more": more,
             "return_to": return_to,
             "load_more_url": context.url("/listings/more") + f"&offset={offset + len(listings)}",
-            "load_more_fallback": ListContext(context.task_id, show, sort, context.price_state, min(1000, context.loaded + PAGE_SIZE)).url(),
+            "load_more_fallback": ListContext(context.task_id, show, sort, context.price_state,
+                min(1000, context.loaded + PAGE_SIZE), context.published_within).url(),
             "active": "listings",
         },
     )
@@ -573,7 +594,8 @@ def listings_more(
 
         query = session.query(Listing)
         task_id_int = task_id
-        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort, price_state=context.price_state)
+        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort,
+            price_state=context.price_state, published_within=context.published_within)
         listings = query.offset(offset).limit(min(PAGE_SIZE, 1000-offset)).all()
         from goodprice.services.offer_pipeline import present_listings
 
@@ -581,12 +603,13 @@ def listings_more(
                                     request.app.state.settings_service.get().vision_enabled)
         notify_counts = _notify_counts(session, listings)
     loaded = min(1000, max(100, offset + len(listings)))
-    current = ListContext(task_id, show, sort, context.price_state, loaded)
+    current = ListContext(task_id, show, sort, context.price_state, loaded, context.published_within)
     response = templates.TemplateResponse(request, "listings_more.html", {
         "listings": listings, "notify_counts": notify_counts, "return_to": current.url(),
         "more": len(listings) == PAGE_SIZE and loaded < 1000,
         "load_more_url": current.url("/listings/more") + f"&offset={loaded}",
-        "load_more_fallback": ListContext(task_id, show, sort, context.price_state, min(1000, loaded + PAGE_SIZE)).url()})
+        "load_more_fallback": ListContext(task_id, show, sort, context.price_state,
+            min(1000, loaded + PAGE_SIZE), context.published_within).url()})
     response.headers["HX-Replace-Url"] = current.url()
     return response
 
@@ -1084,7 +1107,7 @@ def api_list_tasks(request: Request):
 @router.post("/api/tasks")
 def api_create_task(request: Request, data: TaskCreate):
     task_service, _ = _services(request)
-    task = task_service.create_task(data.model_dump())
+    task = task_service.create_task(data.model_dump(exclude_none=True))
     request.app.state.sync_scheduler()
     return _task_dict(task)
 
@@ -1094,7 +1117,7 @@ def api_update_task(request: Request, task_id: int, data: TaskCreate):
     from fastapi import HTTPException
 
     task_service, _ = _services(request)
-    task = task_service.update_task(task_id, data.model_dump())
+    task = task_service.update_task(task_id, data.model_dump(exclude_none=True))
     if task is None:
         raise HTTPException(status_code=404, detail="任务不存在")
     request.app.state.sync_scheduler()
@@ -1115,7 +1138,9 @@ def api_list_listings(
 
         query = session.query(Listing)
         task_id_int = _optional_int(task_id)
-        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort, price_state=price_state)
+        context = ListContext.from_query(request.query_params)
+        query = _apply_listing_filters(query, task_id=task_id_int, show=show, sort=sort,
+            price_state=price_state, published_within=context.published_within)
         rows = query.offset(offset).limit(PAGE_SIZE).all()
         from goodprice.services.offer_pipeline import present_listings
 
@@ -1136,6 +1161,8 @@ def api_list_listings(
             "image_urls": row.image_urls,
             "condition_score": row.condition_score,
             "condition_detail": row.condition_detail,
+            "published_at": row.published_at.isoformat()+"Z" if row.published_at else None,
+            "first_seen_at": row.first_seen_at.isoformat(),
             "notified_at": row.notified_at.isoformat() if row.notified_at else None,
         }
         for row in rows

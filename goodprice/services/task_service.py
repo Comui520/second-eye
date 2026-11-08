@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import Callable, Optional
 
 from goodprice.constants import SCORE_MAX
 from goodprice.models import Listing, Notification, WatchTask
 
 
-def normalize_task_data(data: dict) -> dict:
+def normalize_task_data(data: dict, default_interval_minutes: int = 20) -> dict:
     """Validate and normalize task input before it reaches the database."""
     keyword = str(data.get("keyword") or "").strip()
     if not keyword:
@@ -26,9 +26,9 @@ def normalize_task_data(data: dict) -> dict:
 
     try:
         score_value = data.get("min_condition_score", 0)
-        interval_value = data.get("interval_minutes", 20)
+        interval_value = data.get("interval_minutes", default_interval_minutes)
         min_condition_score = int(0 if score_value in (None, "") else score_value)
-        interval_minutes = int(20 if interval_value in (None, "") else interval_value)
+        interval_minutes = int(default_interval_minutes if interval_value in (None, "") else interval_value)
     except (TypeError, ValueError) as exc:
         raise ValueError("品相分数和抓取间隔必须是整数") from exc
     if not 0 <= min_condition_score <= SCORE_MAX:
@@ -87,8 +87,9 @@ def task_to_dict(task) -> dict:
 
 
 class TaskService:
-    def __init__(self, session_factory):
+    def __init__(self, session_factory, default_interval_minutes: int | Callable[[], int] = 20):
         self._session_factory = session_factory
+        self._default_interval_minutes = default_interval_minutes
 
     def list_tasks(self) -> list[WatchTask]:
         with self._session_factory() as session:
@@ -99,7 +100,8 @@ class TaskService:
             return session.get(WatchTask, task_id)
 
     def create_task(self, data: dict) -> WatchTask:
-        values = normalize_task_data(data)
+        default = self._default_interval_minutes
+        values = normalize_task_data(data, default() if callable(default) else default)
         task = WatchTask(**{field: values[field] for field in TASK_FIELDS})
         with self._session_factory() as session:
             session.add(task)

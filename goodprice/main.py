@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -33,9 +34,10 @@ def _setup_logging(settings: Optional[Settings] = None) -> None:
     root.setLevel(logging.INFO)
     if root.handlers:
         root.handlers.clear()
-    console = logging.StreamHandler()
-    console.setFormatter(formatter)
-    root.addHandler(console)
+    if sys.stderr is not None:
+        console = logging.StreamHandler()
+        console.setFormatter(formatter)
+        root.addHandler(console)
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         log_dir = (settings.data_root / "logs") if settings else LOG_DIR
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -62,7 +64,10 @@ def _make_crawl_service(session_factory, settings_service, guard):
     from goodprice.notify.registry import build_enabled_notifiers
     from goodprice.services.media_service import MediaService
 
-    adapter = XianyuAdapter(cookie=runtime.xianyu_cookie, proxy=runtime.proxy)
+    adapter = XianyuAdapter(cookie=runtime.xianyu_cookie, proxy=runtime.proxy,
+        search_backend=runtime.xianyu_search_backend, search_pages=runtime.xianyu_search_pages,
+        request_interval_seconds=runtime.execution_platform_interval_seconds,
+        cookie_update=settings_service.replace_cookie)
     seller_service = SellerService(session_factory, adapter=adapter)
     llm = LLMClient(
         base_url=runtime.llm_base_url,
@@ -102,6 +107,7 @@ def _make_login_session(settings_service, settings: Settings):
 
     return LoginSession(
         settings_service,
+        profile_dir=settings.data_root / "browser_profile",
         runtime_mode=settings.runtime_mode,
         novnc_enabled=settings.enable_novnc,
     )
@@ -128,7 +134,8 @@ def build_app(
 
     settings_service = SettingsService(session_factory, base=settings)
     login_session = _make_login_session(settings_service, settings)
-    task_service = TaskService(session_factory)
+    task_service = TaskService(session_factory,
+        default_interval_minutes=lambda: settings_service.get().default_crawl_interval_minutes)
     guard = TaskRunGuard()
 
     from goodprice.execution.pipeline import build_pipeline
@@ -155,6 +162,7 @@ def build_app(
                 app.state.scheduler.start()
             yield
         finally:
+            login_session.stop()
             try:
                 if scheduler is not None and scheduler.running:
                     scheduler.shutdown(wait=False)

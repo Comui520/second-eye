@@ -8,6 +8,7 @@
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
   <div class="lg:col-span-2 bg-white rounded shadow p-4">
     <h2 class="text-lg font-semibold">{{ listing.title }}</h2>
+    <div class="text-xs text-gray-500 mt-1">{{ ('发布 ' ~ (listing.published_at|publication_time) ~ '（北京时间）') if listing.published_at else '发布时间未知' }} · 首次发现 {{ listing.first_seen_at.strftime('%m-%d %H:%M') }}</div>
     <div class="mt-2 flex items-center gap-2 flex-wrap">
       <span class="text-2xl font-bold text-red-600">页面标价 ¥{{ listing.price }}</span>
       {% if listing.status == 'gone' %}<span class="px-2 py-0.5 rounded text-xs bg-gray-300 text-gray-700">已下架</span>{% endif %}

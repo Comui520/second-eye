@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
-FIELDS = {"task_id", "show", "sort", "price_state", "loaded"}
+FIELDS = {"task_id", "show", "sort", "price_state", "loaded", "published_within"}
 
 
 @dataclass(frozen=True)
@@ -11,6 +11,7 @@ class ListContext:
     sort: str = "satisfaction"
     price_state: str = "all"
     loaded: int = 100
+    published_within: int | None = None
 
     @classmethod
     def from_query(cls, query):
@@ -21,12 +22,14 @@ class ListContext:
         task_id = int(raw_id) if raw_id.isascii() and raw_id.isdigit() and 0 < int(raw_id) <= 2**31-1 else None
         raw_loaded = single("loaded", "100")
         loaded = min(1000, max(100, int(raw_loaded))) if raw_loaded.isascii() and raw_loaded.isdigit() else 100
+        raw_window = single("published_within", "")
+        published_within = int(raw_window) if raw_window.isascii() and raw_window.isdigit() and 0 < int(raw_window) <= 1440 else None
         def choice(name, options, default):
             raw = single(name, default)
             return raw if raw in options else default
         return cls(task_id, choice("show", {"active", "gone", "blocked", "all", "unseen"}, "active"),
-                   choice("sort", {"satisfaction", "price_asc", "price_desc", "newest"}, "satisfaction"),
-                   choice("price_state", {"all", "exact", "pending"}, "all"), loaded)
+                   choice("sort", {"satisfaction", "price_asc", "price_desc", "newest", "published"}, "satisfaction"),
+                   choice("price_state", {"all", "exact", "pending"}, "all"), loaded, published_within)
 
     def values(self):
         values = {"show": self.show, "sort": self.sort}
@@ -36,6 +39,8 @@ class ListContext:
             values["price_state"] = self.price_state
         if self.loaded != 100:
             values["loaded"] = str(self.loaded)
+        if self.published_within is not None:
+            values["published_within"] = str(self.published_within)
         return values
 
     def url(self, path="/listings"):

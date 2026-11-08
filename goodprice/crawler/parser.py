@@ -1,3 +1,4 @@
+import math
 import re
 from typing import Optional
 from urllib.parse import urljoin
@@ -5,9 +6,10 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 
 from goodprice.crawler import selectors as sel
-from goodprice.crawler.base import ListingData, ListingDetail, SellerData
+from goodprice.crawler.base import CrawlerResponseError, ListingData, ListingDetail, SellerData
 from goodprice.crawler.constants import GOOFISH_ORIGIN
 from goodprice.crawler.offers import parse_offer_candidates
+from goodprice.crawler.publication import parse_publication_time
 from goodprice.media.parser import extract_media_candidates
 
 BASE_URL = GOOFISH_ORIGIN
@@ -63,6 +65,10 @@ def parse_search_html(html: str, card_selector: str = sel.RESULT_CARD) -> list[L
         src = img_el.get("src") if img_el else ""
         image_urls = [_absolute(src)] if src and is_product_image(src) else []
         location_el = card.select_one(sel.LOCATION)
+        time_el = card.select_one("time, [data-publish-time], [class*='publish-time']")
+        published = card.get("data-publish-time")
+        if time_el:
+            published = time_el.get("datetime") or time_el.get("data-publish-time") or time_el.get_text(strip=True)
         items.append(
             ListingData(
                 external_id=external_id,
@@ -72,10 +78,66 @@ def parse_search_html(html: str, card_selector: str = sel.RESULT_CARD) -> list[L
                 image_urls=[_absolute(u) for u in image_urls],
                 seller=None,
                 location=location_el.get_text(strip=True) if location_el else None,
+                published_at=parse_publication_time(published),
             )
         )
         seen.add(external_id)
     return items
+
+
+def _price_text(value) -> str:
+    if isinstance(value, list):
+        return "".join(_price_text(part) for part in value)
+    if isinstance(value, dict):
+        return _price_text(value.get("text", value.get("priceText", value.get("value", ""))))
+    return str(value) if value is not None else ""
+
+
+def parse_search_response(payload: dict, now=None) -> list[ListingData]:
+    """Parse only item cards from the known PC search result list."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or not isinstance(data.get("resultList"), list):
+        raise CrawlerResponseError("闲鱼搜索响应结构无法识别")
+    items = {}
+    for entry in data["resultList"]:
+        if not isinstance(entry, dict):
+            continue
+        row = entry.get("data")
+        if not isinstance(row, dict) or not isinstance(row.get("item"), dict):
+            continue
+        main = row["item"].get("main")
+        if not isinstance(main, dict):
+            continue
+        content = main.get("exContent") or {}
+        click = main.get("clickParam") or {}
+        if not isinstance(click, dict):
+            continue
+        args = click.get("args") or {}
+        if not isinstance(content, dict) or not isinstance(args, dict):
+            continue
+        if args.get("biz_type", "item") != "item" or any(
+                block.get("isRecommend") in (True, "true", "1") for block in (entry, row, main, content)):
+            continue
+        external_id = str(content.get("itemId") or args.get("item_id") or row.get("id") or "")
+        title = str(content.get("title") or row.get("title") or "").strip()
+        if not external_id or not title:
+            continue
+        try:
+            price = parse_price(_price_text(content.get("price", content.get("priceText"))).replace(",", ""))
+        except ValueError:
+            continue
+        if not math.isfinite(price) or price < 0:
+            continue
+        image = content.get("picUrl")
+        published = args.get("publishTime") or content.get("publishTime") or content.get("createTime")
+        items.setdefault(external_id, ListingData(
+            external_id=external_id, title=title, price=price,
+            url=f"{BASE_URL}/item?id={external_id}",
+            image_urls=[_absolute(image)] if isinstance(image, str) and is_product_image(image) else [],
+            seller=content.get("userNickName") or content.get("userNick"), location=content.get("area"),
+            published_at=parse_publication_time(published, now),
+        ))
+    return list(items.values())
 
 
 def parse_detail_html(html: str) -> ListingDetail:

@@ -6,7 +6,8 @@ from goodprice.config import SECRET_FIELDS, Settings
 
 router = APIRouter()
 SECTIONS = {
-    "account": frozenset({"xianyu_cookie", "proxy", "default_crawl_interval_minutes", "default_crawl_jitter_minutes"}),
+    "account": frozenset({"xianyu_cookie", "xianyu_search_backend", "xianyu_search_pages", "proxy",
+        "default_crawl_interval_minutes", "default_crawl_jitter_minutes"}),
     "models": frozenset({"llm_base_url", "llm_api_key", "llm_model", "llm_api_format", "vision_base_url", "vision_api_key",
         "vision_model", "vision_api_format", "vision_enabled", "jev_enabled", "jev_auto_threshold", "jev_backend", "jev_api_key"}),
     "notifications": frozenset({"serverchan_sendkey", "serverchan_enabled", "wecom_webhook", "wecom_robot_enabled",

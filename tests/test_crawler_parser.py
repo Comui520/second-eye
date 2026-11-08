@@ -62,6 +62,16 @@ def test_parse_search_html_drops_placeholder_images():
     assert items[1].image_urls == []
 
 
+def test_parse_search_html_preserves_explicit_publication_time():
+    from datetime import datetime
+
+    html = '''<div data-spm="searchFeedList"><a href="/item?id=1">
+      <span class="main-title--x">商品</span><div class="price-wrap--x">100</div>
+      <time datetime="2026-11-08T11:59:00+08:00">1分钟前发布</time>
+    </a></div>'''
+    assert parse_search_html(html)[0].published_at == datetime(2026, 11, 8, 3, 59)
+
+
 def test_parse_detail_html_main_image_first():
     html = """
     <html><body>

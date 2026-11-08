@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,14 +45,16 @@ class Settings(BaseSettings):
     data_root: Path = PROJECT_ROOT / "data"
     database_url: str = f"sqlite:///{DEFAULT_DB.as_posix()}"
     xianyu_cookie: str = ""
+    xianyu_search_backend: Literal["auto", "http", "browser"] = "auto"
+    xianyu_search_pages: int = Field(2, ge=1, le=5)
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = "glm-4.7-flash"
     llm_api_format: str = "chat_completions"
     serverchan_sendkey: str = ""
     proxy: str = ""
-    default_crawl_interval_minutes: int = Field(20, ge=1)
-    default_crawl_jitter_minutes: int = Field(10, ge=0)
+    default_crawl_interval_minutes: int = Field(5, ge=1)
+    default_crawl_jitter_minutes: int = Field(0, ge=0)
     vision_base_url: str = ""
     vision_api_key: str = ""
     vision_model: str = "glm-4.6v-flash"

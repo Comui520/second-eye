@@ -43,3 +43,11 @@ class SellerData:
 
 class CrawlerAuthError(RuntimeError):
     """登录态失效或需要登录。"""
+
+
+class CrawlerVerificationError(CrawlerAuthError):
+    """The platform requires human verification or has denied access."""
+
+
+class CrawlerResponseError(RuntimeError):
+    """The response does not contain the supported search schema."""

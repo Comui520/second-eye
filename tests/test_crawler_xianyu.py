@@ -1,4 +1,7 @@
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -30,8 +33,13 @@ class FakePage:
         self._fallback_count = fallback_count
         self.wait_calls = 0
         self._goto_count = 0
+        self.clicks = []
+        self.keyword = ""
+        self.latest_sort_field = "create"
+        self.latest_payload = None
 
     def goto(self, *args, **kwargs):
+        self.keyword = parse_qs(urlsplit(args[0]).query).get("q", [""])[0]
         self._idx = min(self._goto_count, len(self._htmls) - 1)
         self._goto_count += 1
 
@@ -54,6 +62,40 @@ class FakePage:
     def locator(self, selector):
         count = self._fallback_count if selector == sel.RESULT_CARD_FALLBACK else 0
         return FakeLocator(count)
+
+    def get_by_text(self, text, exact=False):
+        return FakeTextLocator(self, text)
+
+    def expect_response(self, predicate, **kwargs):
+        page = self
+        class Pending:
+            def __enter__(self):
+                self.value = SimpleNamespace(
+                    url="https://h5api.m.goofish.com/h5/mtop.taobao.idlemtopsearch.pc.search/1.0/",
+                    request=SimpleNamespace(method="POST", post_data="data=" + json.dumps({
+                        "keyword": page.keyword, "sortField": page.latest_sort_field, "sortValue": "desc"})),
+                    json=lambda: page.latest_payload or {"ret": ["SUCCESS::调用成功"], "data": {}},
+                )
+                return self
+            def __exit__(self, *args):
+                if not predicate(self.value):
+                    raise TimeoutError("latest search response did not match")
+        return Pending()
+
+
+class FakeTextLocator:
+    def __init__(self, page, text):
+        self.page, self.text = page, text
+        self.first = self
+
+    def count(self):
+        return 1
+
+    def click(self, **kwargs):
+        self.page.clicks.append(self.text)
+
+    def wait_for(self, **kwargs):
+        pass
 
 
 class FakeLocator:
@@ -194,3 +236,127 @@ def test_fetch_seller_parses_page():
     data = adapter.fetch_seller("2672367114")
     assert data.positive_count == 133
     assert data.total_count == 194
+
+
+def test_browser_latest_is_confirmed_from_actual_search_request():
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    adapter, _ = _adapter(page)
+    rows = adapter.search("相机", attempts=1)
+    assert len(rows) == 2 and page.clicks == ["新发布", "最新"]
+    assert adapter.last_search_info["sort"] == "create_desc"
+
+
+def test_browser_does_not_claim_latest_when_sort_request_is_wrong():
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    page.latest_sort_field = "modify"
+    adapter, _ = _adapter(page)
+    with pytest.raises(RuntimeError):
+        adapter.search("相机", attempts=1)
+
+
+def test_browser_structured_response_supplies_actual_publication_time():
+    from datetime import datetime
+
+    from test_crawler_mtop import item, payload
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    page.latest_payload = payload([item("9001")])
+    adapter, _ = _adapter(page)
+    rows = adapter.search("相机", attempts=1)
+    assert [row.external_id for row in rows] == ["9001"]
+    assert rows[0].published_at == datetime(2026, 11, 8, 3, 59)
+    assert adapter.last_search_info["published_count"] == 1
+
+
+@pytest.mark.parametrize("items, expected_ids", [([], []), (["9001"], ["9001"])])
+def test_browser_uses_latest_response_even_without_initial_dom_cards(items, expected_ids):
+    from test_crawler_mtop import item, payload
+
+    page = FakePage("", wait_ok=False)
+    page.latest_payload = payload([item(item_id) for item_id in items])
+    adapter, _ = _adapter(page)
+    assert [row.external_id for row in adapter.search("相机", attempts=1)] == expected_ids
+
+
+def test_browser_failure_does_not_expose_page_body():
+    page = FakePage("", wait_ok=False, body_text="private-browser-content")
+    adapter, _ = _adapter(page)
+    with pytest.raises(RuntimeError) as exc:
+        adapter.search("相机", attempts=1)
+    assert "private-browser-content" not in str(exc.value)
+
+
+@pytest.mark.parametrize("backend", ["auto", "http"])
+def test_auto_http_session_never_starts_playwright(monkeypatch, backend):
+    import httpx
+    from test_crawler_mtop import COOKIE, item, payload
+
+    from goodprice.crawler import mtop
+    real_client = httpx.Client
+    monkeypatch.setattr(mtop.httpx, "Client", lambda **kwargs: real_client(
+        **{**kwargs, "transport": httpx.MockTransport(lambda request: httpx.Response(200, json=payload([item()])))}))
+    def unexpected():
+        raise AssertionError("HTTP search must not start Playwright")
+    adapter = XianyuAdapter(COOKIE, search_backend=backend, playwright_factory=unexpected)
+    with adapter.session():
+        assert adapter.search("相机")[0].external_id == "1001"
+    assert adapter.last_search_info["source"] == "http"
+
+
+@pytest.mark.parametrize("code", ["FAIL_SYS_SESSION_EXPIRED", "FAIL_SYS_USER_VALIDATE"])
+def test_auto_does_not_fallback_on_authentication_or_verification(monkeypatch, code):
+    import httpx
+    from test_crawler_mtop import COOKIE
+
+    from goodprice.crawler import mtop
+    real_client = httpx.Client
+    monkeypatch.setattr(mtop.httpx, "Client", lambda **kwargs: real_client(
+        **{**kwargs, "transport": httpx.MockTransport(lambda request: httpx.Response(200, json={"ret": [code]}))}))
+    def unexpected():
+        raise AssertionError("must not launch browser on auth failure")
+    adapter = XianyuAdapter(COOKIE, search_backend="auto", playwright_factory=unexpected)
+    with pytest.raises(CrawlerAuthError), adapter.session():
+        adapter.search("相机")
+
+
+def test_auto_unrecognized_http_response_falls_back_to_verified_browser(monkeypatch):
+    import httpx
+    from test_crawler_mtop import COOKIE
+
+    from goodprice.crawler import mtop
+    real_client = httpx.Client
+    monkeypatch.setattr(mtop.httpx, "Client", lambda **kwargs: real_client(
+        **{**kwargs, "transport": httpx.MockTransport(lambda request: httpx.Response(200, json={"ret": ["SUCCESS::ok"], "data": {}}))}))
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    adapter = XianyuAdapter(COOKIE, search_backend="auto", playwright_factory=lambda: FakePlaywright(page))
+    with adapter.session():
+        assert len(adapter.search("相机", attempts=1)) == 2
+    assert page.clicks == ["新发布", "最新"] and adapter.last_search_info["source"] == "browser"
+
+
+def test_bundled_chromium_uses_installed_full_browser_channel(monkeypatch):
+    calls = []
+    class Driver(FakePlaywright):
+        @property
+        def chromium(self):
+            class Chromium:
+                def launch(self, **kwargs):
+                    calls.append(kwargs)
+                    return FakeBrowser(FakePage(FIXTURE.read_text(encoding="utf-8")))
+            return Chromium()
+    monkeypatch.setenv("SECOND_EYE_BUNDLED_BROWSER", "1")
+    adapter = XianyuAdapter(playwright_factory=lambda: Driver(None))
+    with adapter.session():
+        adapter.search("相机", attempts=1)
+    assert calls[0]["channel"] == "chromium"
+
+
+def test_session_owner_is_released_even_when_browser_close_fails():
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    driver = FakePlaywright(page)
+    adapter = XianyuAdapter(playwright_factory=lambda: driver)
+    with pytest.raises(RuntimeError, match="close failed"), adapter.session():
+        def broken_close():
+            raise RuntimeError("close failed")
+        # The lifecycle callback invokes the bound close method selected at launch.
+        adapter._stack.callback(broken_close)
+    assert adapter._owner is None and adapter._browser is None

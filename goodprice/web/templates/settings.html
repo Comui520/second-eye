@@ -77,12 +77,28 @@
           <div>
             <label class="block text-xs font-medium text-gray-600 mb-1">默认抓取间隔 (分钟)</label>
             <input name="default_crawl_interval_minutes" type="number" min="1" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.default_crawl_interval_minutes }}">
-            <p class="text-xs text-gray-400 mt-1">建议 15~30 分钟</p>
+            <p class="text-xs text-gray-400 mt-1">用于新建任务，默认 5 分钟；已有任务请在任务页单独调整。</p>
           </div>
           <div>
             <label class="block text-xs font-medium text-gray-600 mb-1">随机抖动浮动 (分钟)</label>
             <input name="default_crawl_jitter_minutes" type="number" min="0" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.default_crawl_jitter_minutes }}">
-            <p class="text-xs text-gray-400 mt-1">避免周期性规律请求</p>
+            <p class="text-xs text-gray-400 mt-1">每轮额外等待 0 到此值的分钟数，默认 0。</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">闲鱼搜索方式</label>
+            <select name="xianyu_search_backend" class="w-full border rounded px-3 py-1.5 text-sm bg-white">
+              <option value="auto" {{ 'selected' if settings.xianyu_search_backend == 'auto' }}>自动（HTTP 优先）</option>
+              <option value="http" {{ 'selected' if settings.xianyu_search_backend == 'http' }}>HTTP 接口</option>
+              <option value="browser" {{ 'selected' if settings.xianyu_search_backend == 'browser' }}>浏览器兼容模式</option>
+            </select>
+            <p class="text-xs text-gray-400 mt-1">按新发布搜索，仍需有效登录。自动模式仅在响应结构不兼容时改用浏览器，登录失效或验证要求会停止本轮。</p>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">HTTP 搜索页数上限</label>
+            <input name="xianyu_search_pages" type="number" min="1" max="5" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.xianyu_search_pages }}">
+            <p class="text-xs text-gray-400 mt-1">默认 2 页，每页最多 30 条。热门关键词可适当增加；平台索引、排队和后续分析仍会影响通知时效。</p>
           </div>
         </div>
       </div>

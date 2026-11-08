@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -63,6 +64,7 @@ class LoginSession:
         self._message = ""
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._thread = None
 
     @property
     def is_remote_browser(self) -> bool:
@@ -104,11 +106,14 @@ class LoginSession:
                 else "正在打开本机浏览器窗口…"
             )
         self._stop.clear()
-        threading.Thread(target=self._run, daemon=True, name="goofish-login").start()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="goofish-login")
+        self._thread.start()
         return True
 
     def stop(self) -> None:
         self._stop.set()
+        if self._thread and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
 
     def _run(self) -> None:
         try:
@@ -119,6 +124,7 @@ class LoginSession:
                     headless=False,
                     user_agent=USER_AGENT,
                     viewport={"width": 1280, "height": 900},
+                    **({"channel": "chromium"} if os.environ.get("SECOND_EYE_BUNDLED_BROWSER") == "1" else {}),
                 )
                 context.add_init_script(CONFIRM_SCRIPT)
                 closed = threading.Event()
@@ -141,16 +147,18 @@ class LoginSession:
                             self._set_status("error", "浏览器窗口已关闭，未完成登录")
                             return
                         cookies = context.cookies()
-                        if self._has_login_cookie(cookies) or self._confirmed(page):
+                        if self._has_login_cookie(cookies):
                             cookie_str = self._serialize(cookies)
                             self._settings_service.set_many({"xianyu_cookie": cookie_str})
                             logger.info(
                                 "闲鱼一键登录成功，Cookie 已保存（%s 个字段）",
                                 len(cookie_str.split("; ")) if cookie_str else 0,
                             )
-                            self._set_status("success", "登录成功，Cookie 已保存")
+                            self._set_status("success", "已捕获闲鱼登录 Cookie，运行任务可验证接口登录状态")
                             return
-                        time.sleep(self._poll_interval)
+                        if self._confirmed(page):
+                            self._set_status("running", "尚未捕获闲鱼登录态，请在闲鱼页面完成登录后等待保存")
+                        self._stop.wait(self._poll_interval)
                     self._set_status("error", "登录超时，请重新点击登录并尽快完成")
                 finally:
                     try:
@@ -174,8 +182,14 @@ class LoginSession:
     @staticmethod
     def _has_login_cookie(cookies) -> bool:
         return any(
-            c.get("name") in LOGIN_COOKIES and c.get("value") for c in cookies
+            c.get("name") in LOGIN_COOKIES and c.get("value")
+            and LoginSession._is_goofish_domain(c.get("domain", "")) for c in cookies
         )
+
+    @staticmethod
+    def _is_goofish_domain(domain) -> bool:
+        domain = domain.lower().lstrip(".")
+        return domain == "goofish.com" or domain.endswith(".goofish.com")
 
     @staticmethod
     def _confirmed(page) -> bool:
@@ -194,6 +208,6 @@ class LoginSession:
         parts = []
         for c in cookies:
             domain = c.get("domain", "")
-            if domain.endswith("goofish.com") and c.get("value"):
+            if LoginSession._is_goofish_domain(domain) and c.get("value"):
                 parts.append(f"{c['name']}={c['value']}")
         return "; ".join(parts)

@@ -102,8 +102,13 @@ class Pipeline:
         return digest([host, digest(key)])
 
     def _adapter(self, runtime):
-        factory = self.adapter_factory or (lambda: XianyuAdapter(runtime.xianyu_cookie, runtime.proxy).session())
-        return current_browser(digest([runtime.xianyu_cookie, runtime.proxy]), factory)
+        factory = self.adapter_factory or (lambda: XianyuAdapter(runtime.xianyu_cookie, runtime.proxy,
+            search_backend=runtime.xianyu_search_backend, search_pages=runtime.xianyu_search_pages,
+            request_interval_seconds=runtime.execution_platform_interval_seconds,
+            cookie_update=self.settings.replace_cookie).session())
+        return current_browser(digest([runtime.xianyu_cookie, runtime.proxy,
+            runtime.xianyu_search_backend, runtime.xianyu_search_pages,
+            runtime.execution_platform_interval_seconds]), factory)
 
     def _context(self, item):
         with self.factory() as session:
@@ -176,9 +181,12 @@ class Pipeline:
         if item.stage == Stage.SEARCH:
             if payload.get("target_id"):
                 return {"manual_ids": [payload["target_id"]]}
-            data = self._adapter(runtime).search(task["keyword"], max_items=200, attempts=1)
+            adapter = self._adapter(runtime)
+            data = adapter.search(task["keyword"], max_items=200, attempts=1)
+            search_info = getattr(adapter, "last_search_info", {})
             return {"items": [{**asdict(row), "published_at": row.published_at.isoformat() if row.published_at else None}
-                              for row in data[:200]], "source_truncated": max(0, len(data) - 200)}
+                              for row in data[:200]], "source_truncated": max(0, len(data) - 200),
+                    "search_info": search_info}
         if item.stage == Stage.DETAIL:
             if not listing:
                 return {"missing": True}
@@ -284,19 +292,23 @@ class Pipeline:
 
     def _search(self, session, run, task, data, runtime):
         seen = []
+        newly_discovered = []
         for item in data.get("items", []):
             if self.upserter._excluded(task, item["title"]):
                 continue
             item = dict(item)
             item["published_at"] = datetime.fromisoformat(item["published_at"]) if item.get("published_at") else None
-            listing, _ = self.upserter._upsert_listing(session, task, ListingData(**item))
+            listing, created = self.upserter._upsert_listing(session, task, ListingData(**item))
             listing.status, listing.missed_count = "active", 0
             seen.append(listing.id)
+            if created:
+                newly_discovered.append(listing.id)
         priorities = data.get("manual_ids") or list((run.cursor or {}).get("remaining_ids", []))
-        ids = list(dict.fromkeys(priorities + seen))[:200]
+        ids = list(dict.fromkeys(newly_discovered + priorities + seen))[:200]
         ids = [i for i in ids if (session.get(Listing, i) is not None and session.get(Listing, i).task_id == task.id)]
         run.cursor = {**(run.cursor or {}), "remaining_ids": ids, "seen_ids": seen,
-                      "source_truncated": data.get("source_truncated", 0), "planned_ids": ids[:runtime.execution_run_details]}
+                      "source_truncated": data.get("source_truncated", 0),
+                      "search_info": data.get("search_info", {}), "planned_ids": ids[:runtime.execution_run_details]}
         task.last_run_at, task.last_run_count, task.last_error = naive(self.now()), (task.last_run_count or 0) + 1, None
         if run.kind == "crawl":
             for listing in session.query(Listing).filter_by(task_id=task.id):

@@ -6,6 +6,7 @@
   </a>
   {% endif %}
   <a href="/listings/{{ item.id }}?return_to={{ (return_to or '/listings')|urlencode }}" class="font-semibold text-base leading-snug hover:text-blue-600">{{ item.title }}</a>
+  <div class="text-xs text-gray-500 mt-1">{{ ('发布 ' ~ (item.published_at|publication_time) ~ '（北京时间）') if item.published_at else '发布时间未知' }} · 发现 {{ item.first_seen_at.strftime('%m-%d %H:%M') }}</div>
   <div class="mt-2 flex items-center gap-2 flex-wrap">
     <span class="text-xl font-bold text-red-600">页面标价 ¥{{ item.price }}</span>
     {% if item.status == 'gone' %}<span class="px-2 py-0.5 rounded text-xs bg-gray-300 text-gray-700">已下架</span>{% endif %}

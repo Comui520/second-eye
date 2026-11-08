@@ -31,6 +31,32 @@ class SettingsService:
             marker = session.get(SchemaVersion, 1)
             return self._merge(self._overrides(session), bool(marker and marker.legacy_install))
 
+    def replace_cookie(self, expected: str, value: str) -> bool:
+        """Renew only the session that produced this response."""
+        from sqlalchemy import update
+        from sqlalchemy.exc import IntegrityError
+
+        if not value:
+            return False
+        with self._session_factory() as session:
+            overrides = self._overrides(session)
+            if self._merge(overrides).xianyu_cookie != expected:
+                return False
+            if "xianyu_cookie" in overrides:
+                result = session.execute(update(AppSetting).where(
+                    AppSetting.key == "xianyu_cookie",
+                    AppSetting.value == overrides["xianyu_cookie"]
+                ).values(value=value))
+                session.commit()
+                return result.rowcount == 1
+            session.add(AppSetting(key="xianyu_cookie", value=value))
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                return False
+            return True
+
     def set_many(self, values: dict[str, str], *, clear_keys=frozenset()) -> RuntimeSettings:
         if set(clear_keys) - SECRET_FIELDS:
             raise ValueError("Only credentials can be explicitly cleared")

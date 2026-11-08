@@ -102,6 +102,7 @@ def test_login_success_saves_goofish_cookie(session_factory, base_settings, tmp_
         [],
         [
             {"name": "t", "value": "abc", "domain": ".goofish.com"},
+            {"name": "unb", "value": "user", "domain": ".goofish.com"},
             {"name": "unb", "value": "dXNlcg==", "domain": ".taobao.com"},
             {"name": "ck", "value": "x", "domain": ".taobao.com"},
         ],
@@ -110,7 +111,7 @@ def test_login_success_saves_goofish_cookie(session_factory, base_settings, tmp_
     login.start()
     assert _wait_status(login, "success")
     assert browser.launch_count == 1
-    assert settings_service.get().xianyu_cookie == "t=abc"
+    assert settings_service.get().xianyu_cookie == "t=abc; unb=user"
 
 
 def test_anonymous_cookies_do_not_trigger_success(session_factory, base_settings, tmp_path):
@@ -128,20 +129,34 @@ def test_anonymous_cookies_do_not_trigger_success(session_factory, base_settings
     assert settings_service.get().xianyu_cookie == ""
 
 
-def test_manual_confirm_saves_cookie(session_factory, base_settings, tmp_path):
+def test_manual_confirm_cannot_save_anonymous_cookie(session_factory, base_settings, tmp_path):
     settings_service = SettingsService(session_factory, base=base_settings)
     sequences = [
         [
             {"name": "t", "value": "auth", "domain": ".goofish.com"},
         ]
     ]
-    login, browser = _login(settings_service, sequences, tmp_path, timeout_seconds=5)
+    login, browser = _login(settings_service, sequences, tmp_path, timeout_seconds=0.3)
     login.start()
     assert _wait_status(login, "running")
     assert _wait_until(lambda: hasattr(browser, "last_context"))
     browser.last_context.page.confirmed = True  # 用户点击了窗口里的"登录完成"按钮
-    assert _wait_status(login, "success")
-    assert settings_service.get().xianyu_cookie == "t=auth"
+    assert _wait_status(login, "error")
+    assert settings_service.get().xianyu_cookie == ""
+
+
+def test_taobao_login_and_similar_domain_do_not_count(session_factory, base_settings, tmp_path):
+    settings_service = SettingsService(session_factory, base=base_settings)
+    cookies = [
+        {"name": "unb", "value": "user", "domain": ".taobao.com"},
+        {"name": "unb", "value": "user", "domain": "evilgoofish.com"},
+        {"name": "t", "value": "anonymous", "domain": ".goofish.com"},
+    ]
+    login, _ = _login(settings_service, [cookies], tmp_path, timeout_seconds=0.3)
+    login.start()
+    assert _wait_status(login, "error")
+    assert settings_service.get().xianyu_cookie == ""
+    assert LoginSession._serialize(cookies) == "t=anonymous"
 
 
 def test_login_error_surfaces_message(session_factory, base_settings, tmp_path):

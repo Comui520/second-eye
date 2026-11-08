@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-08
+
+- 新增 Windows x64 独立启动器、便携 ZIP 和按用户安装的 setup EXE，自带 Python 与 Chromium，数据位于 LocalAppData。
+- 新增已登录 HTTP 最新搜索与有界分页，保留浏览器兼容模式；记录搜索来源和截断情况。
+- 独立保存平台发布时间，新增“最新发布”排序和最近十分钟等时间筛选，明确区分首次发现。
+- 新任务默认五分钟、零抖动，修复设置默认周期不生效，新候选优先处理。
+- 修复闲鱼登录误判、令牌续期覆盖新登录、执行恢复、缓存图片补充和当前详情价格/媒体解析。
+- Windows 首版未签名，实测 Windows 11 x64；视频抽帧需另装 FFmpeg，Docker 仍内置。
+- 平台索引和队列仍影响时效，不保证十分钟内发现/通知全部商品；真实登录时效对照尚未完成。详见 [调查报告](docs/research/2026-11-08-xianyu-search.md) 和 [Windows 说明](docs/windows.md)。
+
 ## [0.2.0] - 2026-10-27
 
 ### 新增
@@ -51,5 +61,6 @@
 - [v0.1.1](https://github.com/Comui520/second-eye/releases/tag/v0.1.1)
 - [v0.1.0](https://github.com/Comui520/second-eye/releases/tag/v0.1.0)
 
-[Unreleased]: https://github.com/Comui520/second-eye/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Comui520/second-eye/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Comui520/second-eye/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Comui520/second-eye/compare/v0.1.1...v0.2.0

@@ -111,6 +111,8 @@ class CrawlService:
             listing.price = data.price
             session.add(PriceSnapshot(listing_id=listing.id, price=data.price))
         listing.last_seen_at = datetime.now()
+        if listing.published_at is None and data.published_at is not None:
+            listing.published_at = data.published_at
         if listing.title != data.title:
             from goodprice.models import (
                 ListingOffer,
