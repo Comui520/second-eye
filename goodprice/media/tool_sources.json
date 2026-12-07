@@ -72,17 +72,17 @@
   "macos-arm64": {
     "version": "9.0.2",
     "source_url": "https://github.com/FFmpeg/FFmpeg/tree/n9.0.2",
-    "build_source_url": "https://www.osxexperts.net/",
+    "build_source_url": "https://git.martin-riedl.de/ffmpeg/build-script",
     "license": "GPL-3.0-or-later",
     "artifacts": [
       {
-        "url": "https://www.osxexperts.net/ffmpeg902arm.zip",
-        "sha256": "4597f0f3a397cc0027bfd03dc4dd9c3066be15943cc788370846b4305d178bcb",
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffmpeg.zip",
+        "sha256": "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924",
         "format": "zip"
       },
       {
-        "url": "https://www.osxexperts.net/ffprobe902arm.zip",
-        "sha256": "c765d316eb210f3c98de6f9688df784552f3f8f586090e2a8cb871be9003164e",
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffprobe.zip",
+        "sha256": "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6",
         "format": "zip"
       }
     ]

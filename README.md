@@ -44,7 +44,7 @@ Docker 是推荐的通用部署方式：应用、Python 依赖、Chromium 和 no
 
 推荐搭配 Google Chrome 使用。启动器和账号设置提供官方下载入口，闲鱼登录与人工验证窗口会优先使用本机安装的 Chrome。 [Chrome 官方下载](https://www.google.com/intl/zh-CN/chrome/)
 
-从 v0.4.0 起，Windows 安装包和便携版附带 FFmpeg、ffprobe 和所需 DLL，安装后可离线抽帧。Docker 镜像已内置 FFmpeg。
+从 v0.4.1 起，Windows 安装包和便携版附带 FFmpeg、ffprobe 和所需 DLL，安装后可离线抽帧。Docker 镜像已内置 FFmpeg。
 
 ## 搜索时效
 

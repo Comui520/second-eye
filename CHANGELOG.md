@@ -2,7 +2,7 @@
 
 本文件记录用户可感知的变化与升级注意事项。正式版本见 [GitHub Releases](https://github.com/Comui520/second-eye/releases)。
 
-## [0.4.0] - 2026-12-07
+## [0.4.1] - 2026-12-07
 
 - 人工验证窗口支持 Windows EXE 调用本机 Chrome，Docker 登录模式可构建带 Chrome Stable 的本地验证镜像。两种方式均使用独立的应用浏览器资料目录。
 - Windows 启动器和使用 Chromium 时的账号设置提供推荐搭配 Chrome 的提示和官方下载入口。
@@ -20,6 +20,7 @@
 - 登录校验使用设置中选定的搜索方式，设置页面隐藏已保存的 Cookie 内容。
 - Windows 构建默认下载校验并捆绑 FFmpeg/ffprobe、DLL 与许可证；下载程序即获得离线视频工具。
 - 本地运行新增 Windows/Linux/macOS、x64/ARM64 的后台工具准备、进度、缓存、代理与失败重试；可关闭自动下载，Docker 继续使用镜像内置工具。
+- 修复 Apple Silicon 上 FFmpeg 和 ffprobe 下载源无法解析的问题，保留固定版本和 SHA-256 校验。
 - CI 增加 macOS，并用对应平台的真实 FFmpeg 执行抽帧验证。
 - 修复待询价、目标规格待核验时跳过需求／品相分析，以及分析结果与原因未正确展示的问题。
 - 修复命中列表待核价商品排序、最新发现顺序及返回列表时丢失发布时间筛选；新增明确的任务预算视图。
