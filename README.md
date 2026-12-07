@@ -1,13 +1,19 @@
-# second-eye：闲鱼盯价助手
+<p align="center">
+  <img src="docs/images/secondeye-wordmark.svg" width="278" alt="SecondEye">
+</p>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.11-blue)](https://www.python.org/)
+# SecondEye 闲鱼盯价助手
+
+[![GitHub Release](https://img.shields.io/github/v/release/Comui520/second-eye?logo=github&logoColor=white&color=303030)](https://github.com/Comui520/second-eye/releases/latest)
+[![Docker 镜像](https://img.shields.io/badge/Docker-GHCR-303030?logo=docker&logoColor=white)](https://github.com/Comui520/second-eye/pkgs/container/second-eye)
+[![Python](https://img.shields.io/badge/Python-3.11+-303030?logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://github.com/Comui520/second-eye/actions/workflows/ci.yml/badge.svg)](https://github.com/Comui520/second-eye/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Comui520/second-eye)](https://github.com/Comui520/second-eye/releases)
 
-版本更新见 [CHANGELOG](CHANGELOG.md)，正式版本与镜像说明见 [GitHub Releases](https://github.com/Comui520/second-eye/releases)。
+SecondEye 是一个本地开源工具，用于按关键词和价格区间监控闲鱼商品。可配置 LLM 做需求匹配、品相分析和批量性价比判断，并通过多种通知渠道推送结果。
 
-一个面向中文二手市场的本地开源工具：按关键词和价格区间监控闲鱼商品，使用 LLM 进行需求匹配、品相分析和批量性价比判断，并通过多种通知渠道推送结果。
+**[图文使用教程](docs/guide.md)** · [Windows x64 下载](https://github.com/Comui520/second-eye/releases/latest) · [Docker 启动](#快速开始docker-compose) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
+
+![SecondEye 工作台与第一次搜索引导](docs/images/guide/first-search.png)
 
 项目以 **Python + FastAPI + SQLite + Playwright** 为核心，不需要 Node.js/npm。Cookie、任务和分析结果默认保存在部署机器的本地数据库中。
 
@@ -19,6 +25,8 @@
 - 需求匹配、图片品相分析、批量性价比判断
 - 降价重评估和重复通知抑制
 - 商品与卖家信息、风险提示、价格变化和通知历史
+- 从闲鱼详情读取逐规格标价和可选状态，区分搜索价、核实价与待核价
+- 闲鱼要求人工验证时暂停监控，用户验证通过且程序复查成功后恢复队列
 - Server酱、企业微信机器人、飞书机器人、Gotify 等通知渠道
 - Web 设置页、任务队列、运行日志和 SQLite 持久化
 - 可选 Jev 类型化判断层：逐件评估、置信度裁决和低置信度回落
@@ -50,7 +58,7 @@ Docker 是推荐的通用部署方式：应用、Python 依赖、Chromium 和 no
 
 默认通过已登录的闲鱼 Web HTTP 搜索查询，接口响应格式变化时用浏览器兼容模式。浏览器会尝试「最新」和「3 天内」等当前页提供的选项，页面只提供普通结果时，以实际返回的排序为准。详情和卖家信息仍通过浏览器获取。新建任务默认每 5 分钟执行，默认抖动为 0。
 
-「命中列表 → 发布时间 → 最近 3 天」对已采集商品按平台发布时间筛选，窗口为近 72 小时。选中时间筛选后，只显示能确认发布时间的商品。平台查询页数和账号可见范围会影响当轮覆盖。任务进度会显示搜索结果数、使用的搜索方式和截断状态。这些兼容与诊断改动随新版构建提供，公开的 v0.3.0 包沿用发行时的行为。
+「命中列表 → 发布时间 → 最近3天」对已采集商品按平台发布时间筛选，窗口为近 72 小时。选中时间筛选后，只显示能确认发布时间的商品。平台查询页数和账号可见范围会影响当轮覆盖。任务进度会显示搜索结果数、使用的搜索方式和截断状态。 [v0.4.1 发行说明](https://github.com/Comui520/second-eye/releases/tag/v0.4.1)
 
 平台索引、分页上限、抓取周期和分析队列都会影响时效，无法保证每件商品发布十分钟内被发现或通知。具体调查和开源项目对比见 [抓取与时效调查](docs/research/2026-11-08-xianyu-search.md)。
 
@@ -72,7 +80,7 @@ Windows PowerShell 可以使用：
 Copy-Item .env.example .env
 ~~~
 
-编辑 .env，至少配置一个 OpenAI 兼容的文本模型。也可以先保持空配置，启动后在 Web 设置页填写。
+可以先保留 `.env` 的默认配置，启动后在网页设置页扫码登录。需要模型分析时，再填写 OpenAI 兼容的服务地址、API Key 和模型名称。
 
 ### 2. 构建并启动
 
@@ -147,28 +155,28 @@ http://192.168.1.20:18000
 
 ## 使用预构建 GHCR 镜像
 
-正式版本会由 GitHub Actions 构建并推送到 GHCR。当前版本示例：
+GitHub Actions 将正式镜像推送到 GHCR。v0.4.1 提供 `linux/amd64` 镜像，ARM64 设备可按前面的源码步骤构建。
 
 ~~~bash
-docker pull ghcr.io/comui520/second-eye:0.1.0
+docker pull ghcr.io/comui520/second-eye:0.4.1
 ~~~
 
 如果希望 Compose 使用预构建镜像，可以在启动前设置镜像变量：
 
 ~~~bash
-SECOND_EYE_IMAGE=ghcr.io/comui520/second-eye:0.1.0 docker compose pull second-eye
-SECOND_EYE_IMAGE=ghcr.io/comui520/second-eye:0.1.0 docker compose up -d --no-build
+SECOND_EYE_IMAGE=ghcr.io/comui520/second-eye:0.4.1 docker compose pull second-eye
+SECOND_EYE_IMAGE=ghcr.io/comui520/second-eye:0.4.1 docker compose up -d --no-build
 ~~~
 
 PowerShell：
 
 ~~~powershell
-$env:SECOND_EYE_IMAGE = "ghcr.io/comui520/second-eye:0.1.0"
+$env:SECOND_EYE_IMAGE = "ghcr.io/comui520/second-eye:0.4.1"
 docker compose pull second-eye
 docker compose up -d --no-build
 ~~~
 
-如果 GHCR 包是私有的，先执行 docker login ghcr.io。镜像标签使用不带 v 的版本号，例如 Git Tag v0.1.0 对应镜像标签 0.1.0。
+镜像标签使用不带 `v` 的版本号。Git 标签 `v0.4.1` 对应镜像标签 `0.4.1`。 [查看镜像](https://github.com/Comui520/second-eye/pkgs/container/second-eye)
 
 ## 本地运行：uv
 
@@ -220,7 +228,7 @@ Conda 不是运行本项目的必需条件；新用户优先选择 Docker 或 uv
 
 ### 第一次使用
 
-概览会按登录、新建监控、执行和查看命中的顺序给出下一步。收起后可用导航中的「使用指南」重新打开。任务运行记录会说明失败原因、处理步骤和诊断码。
+概览会按登录、新建监控、执行和查看命中的顺序给出下一步。收起后可用导航中的「使用指南」重新打开。任务运行记录会说明失败原因、处理步骤和诊断码。 [跟随图文教程完成第一次搜索](docs/guide.md)
 
 「设置 → 模型与判断」的文本和视觉区都可以获取服务商的模型列表。填写 Base URL 与密钥，获取列表并选择模型后保存。也可以直接填写模型名称。视觉模型的图片输入能力可用「测试连接」确认。
 
@@ -341,22 +349,9 @@ Docker 和本地运行都会在项目的 data/ 目录中保存 SQLite 数据库�
 
 ## 发版与分支
 
-- main：日常开发和合并 Pull Request；
-- release：稳定版本准备和验证；
-- vX.Y.Z：正式 Git Tag 和 GitHub Release。
+日常开发合并到 `main`。发版前同步 `pyproject.toml` 和 `uv.lock` 的版本，更新 `CHANGELOG.md`，并在 `docs/releases/` 写好对应标签的发行说明。
 
-推送版本 Tag 后，GitHub Actions 会运行测试、构建 Docker 镜像并推送到 GHCR：
-
-~~~bash
-git switch release
-git pull --ff-only origin release
-git tag -a v0.2.1 -m "Release v0.2.1"
-git push origin v0.2.1
-~~~
-
-普通 PR 和 main/release 推送会执行测试和 Docker 构建校验，但不会覆盖正式镜像。
-上面的版本号为下一次发版示例；发版前同步 `pyproject.toml`/锁文件并更新 CHANGELOG，通过检查后推送新Tag。
-GitHub Release的版本说明使用CHANGELOG对应条目，待该Tag的镜像发布成功后再公开版本。
+推送 `vX.Y.Z` 标签后，GitHub Actions 会运行三个平台的测试，再构建 Windows x64 发行包和 GHCR 镜像。两个构建都成功后，流程会公开 GitHub Release 和校验文件。 [发布流程](.github/workflows/release.yml)
 
 ## 开发与测试
 

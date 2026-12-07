@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="278" height="76" viewBox="0 0 278 76" role="img" aria-labelledby="title">
+  <title id="title">SecondEye</title>
+  <rect width="278" height="76" rx="15" fill="#171717"/>
+  <rect x="15" y="14" width="48" height="48" rx="9" fill="none" stroke="#535353"/>
+  <path d="M23 38s6.25-8.75 16-8.75S55 38 55 38s-6.25 8.75-16 8.75S23 38 23 38Z" fill="none" stroke="#fff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="39" cy="38" r="4.25" fill="#fff"/>
+  <text x="81" y="50" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="35" font-weight="700" letter-spacing="-1.2">SecondEye</text>
+</svg>
