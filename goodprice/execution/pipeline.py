@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from goodprice.analysis.media_analysis import analysis_key
-from goodprice.crawler.base import ListingData
+from goodprice.crawler.base import CrawlerVerificationError, ListingData
 from goodprice.crawler.xianyu import XianyuAdapter
 from goodprice.execution.browser import current_browser
 from goodprice.execution.coordinator import Coordinator
@@ -18,6 +18,7 @@ from goodprice.execution.model_provider import ModelProvider
 from goodprice.execution.protection import ResourceGuard
 from goodprice.execution.store import ExecutionStore, naive
 from goodprice.execution.types import Stage, WorkResult, thaw
+from goodprice.execution.verification import VerificationPending, xianyu_account_key
 from goodprice.execution.workers import WorkerPools
 from goodprice.media.selection import select_media
 from goodprice.media.types import MediaCandidate, MediaEvidence, MediaSelection
@@ -110,6 +111,19 @@ class Pipeline:
             runtime.xianyu_search_backend, runtime.xianyu_search_pages,
             runtime.execution_platform_interval_seconds]), factory)
 
+    def _platform_read(self, item, stage, target, read):
+        with self.store.platform_lock:
+            if self.store.verification() is not None:
+                raise VerificationPending()
+            runtime = self.settings.get()
+            try:
+                return read(self._adapter(runtime))
+            except CrawlerVerificationError as exc:
+                self.store.pause_for_verification(self.now(), stage, target,
+                    account_key=xianyu_account_key(runtime.xianyu_cookie), task_id=item.token.task_id,
+                    listing_id=item.payload.get("listing_id"), item=item)
+                raise VerificationPending() from exc
+
     def _context(self, item):
         with self.factory() as session:
             task = session.get(WatchTask, item.token.task_id)
@@ -176,14 +190,17 @@ class Pipeline:
 
     def worker(self, item):
         task, listing = self._context(item)
-        runtime = self.settings.get()
         payload = thaw(item.payload)
         if item.stage == Stage.SEARCH:
             if payload.get("target_id"):
                 return {"manual_ids": [payload["target_id"]]}
-            adapter = self._adapter(runtime)
-            data = adapter.search(task["keyword"], max_items=200, attempts=1)
-            search_info = getattr(adapter, "last_search_info", {})
+            keyword = task["keyword"]
+
+            def read_search(adapter):
+                results = adapter.search(keyword, max_items=200, attempts=1)
+                return results, dict(getattr(adapter, "last_search_info", {}))
+
+            data, search_info = self._platform_read(item, "search", keyword, read_search)
             return {"items": [{**asdict(row), "published_at": row.published_at.isoformat() if row.published_at else None}
                               for row in data[:200]], "source_truncated": max(0, len(data) - 200),
                     "search_info": search_info}
@@ -191,13 +208,18 @@ class Pipeline:
             if not listing:
                 return {"missing": True}
             if payload.get("role") == "seller":
+                seller_uid = payload["seller_uid"]
                 try:
-                    return {"seller": asdict(self._adapter(runtime).fetch_seller(payload["seller_uid"]))}
+                    seller = self._platform_read(item, "seller", seller_uid, lambda adapter: adapter.fetch_seller(seller_uid))
+                except VerificationPending:
+                    raise
                 except Exception:
                     return {"seller_unavailable": True}
+                return {"seller": asdict(seller)}
             if not task["fetch_detail"]:
                 return {"disabled": True}
-            detail = self._adapter(runtime).fetch_detail(listing["url"])
+            detail = self._platform_read(item, "detail", listing["external_id"],
+                                         lambda adapter: adapter.fetch_detail(listing["url"]))
             media = detail.media or [MediaCandidate(digest(["adapter-image", url]), "image", url,
                 source_locator="adapter:detail-image") for url in detail.image_urls[:32]]
             return {"detail": {"description": detail.description, "image_urls": detail.image_urls,
@@ -205,6 +227,7 @@ class Pipeline:
                 "media": [asdict(m) for m in media], "seller_uid": detail.seller_uid,
                 "seller_name": detail.seller_name, "credit_label": detail.credit_label,
                 "positive_rate": detail.positive_rate, "sold_count": detail.sold_count}}
+        runtime = self.settings.get()
         if item.stage == Stage.MEDIA:
             runtime = self.guard.media_settings(runtime)
             with self.factory() as session:
@@ -306,11 +329,18 @@ class Pipeline:
         priorities = data.get("manual_ids") or list((run.cursor or {}).get("remaining_ids", []))
         ids = list(dict.fromkeys(newly_discovered + priorities + seen))[:200]
         ids = [i for i in ids if (session.get(Listing, i) is not None and session.get(Listing, i).task_id == task.id)]
+        search_info = data.get("search_info") or {}
+        source_truncated = data.get("source_truncated", 0)
         run.cursor = {**(run.cursor or {}), "remaining_ids": ids, "seen_ids": seen,
-                      "source_truncated": data.get("source_truncated", 0),
-                      "search_info": data.get("search_info", {}), "planned_ids": ids[:runtime.execution_run_details]}
-        task.last_run_at, task.last_run_count, task.last_error = naive(self.now()), (task.last_run_count or 0) + 1, None
+                      "newly_discovered_ids": newly_discovered,
+                      "search_result_count": len(data.get("items", [])) if run.kind == "crawl" else None,
+                      "source_truncated": source_truncated, "search_info": search_info,
+                      "planned_ids": ids[:runtime.execution_run_details]}
         if run.kind == "crawl":
+            task.last_run_at = naive(self.now())
+            task.last_run_count = (task.last_run_count or 0) + 1
+            task.last_error = None
+        if run.kind == "crawl" and not (source_truncated or search_info.get("truncated") or search_info.get("window_minutes")):
             for listing in session.query(Listing).filter_by(task_id=task.id):
                 if listing.id not in seen:
                     listing.missed_count += 1
@@ -345,7 +375,10 @@ class Pipeline:
         detail = data.get("detail", {})
         if payload.get("price_refresh") and detail:
             candidates = [decode_offer(o) for o in detail.get("offers", [])]
-            if candidates and self._source_key(session, listing, detail) == payload["source_key"]:
+            current_keys = {row[0] for row in session.query(ListingOffer.offer_key)
+                            .filter_by(listing_id=listing.id, seen_in_latest_detail=True)}
+            if (candidates and {candidate.key for candidate in candidates} == current_keys
+                    and self._source_key(session, listing, detail) == payload["source_key"]):
                 for candidate in candidates:
                     OfferService(self.factory).record_observation(listing.id, candidate, session=session, now=self.now())
                 refreshed = []
@@ -389,9 +422,9 @@ class Pipeline:
         ids = OfferPipeline(self.factory, self.provider.enabled("visual", self.settings.get())).evaluate_listing(
             listing.id, task.id, candidates, self.now(), session=session, expected_version=task.version,
             ready=False, per_offer_results={})
-        included = {session.get(OfferEvaluationRecord, i).offer_id for i in ids}
+        included = {candidate.key for candidate in candidates}
         for old in session.query(ListingOffer).filter_by(listing_id=listing.id):
-            if old.id not in included:
+            if old.offer_key not in included:
                 old.seen_in_latest_detail = False
                 old.effective_price_state, old.effective_price_cents, old.price_valid_until = "unknown", None, None
         group = digest([run.id, listing.id, ids])
@@ -410,15 +443,20 @@ class Pipeline:
             offer = session.get(ListingOffer, row.offer_id)
             base = {"listing_id": payload["listing_id"], "eval_id": i, "group": row.payload["group"], "force": run.kind == "reanalyze"}
             gates = self._assessment(session, row, runtime)
-            if gates["state"] == "exact" and not gates["price_eligible"]:
-                row.payload = {**row.payload, "status": "aggregate"}
+            listing = session.get(Listing, payload["listing_id"])
+            if (listing.blocked or offer.availability == "unavailable" or
+                (gates["state"] == "exact" and gates["match"] != "uncertain" and not gates["price_eligible"])):
+                row.payload = {**row.payload, "status": "aggregate", "requirement_reason": gates["reason"],
+                    "media": {"error": gates["reason"]}}
                 following.append(node(Stage.AGGREGATE, ["aggregate", i, row.payload["observation_id"]], base))
                 continue
             if payload.get("reuse_inputs") and row.payload.get("requirement_done"):
                 following.extend(self._after_requirement(session, row, base, runtime))
                 continue
-            if row.payload["match"] != "matched" or not task.fetch_detail:
-                row.payload = {**row.payload, "status": "aggregate", "requirement_match": None}
+            if row.payload["match"] == "mismatched" or not task.fetch_detail:
+                reason = "详情抓取已关闭，未执行分析" if not task.fetch_detail else "目标规格不匹配，已跳过分析"
+                row.payload = {**row.payload, "status": "aggregate", "requirement_match": None,
+                    "requirement_reason": reason, "media": {"error": reason}}
                 following.append(node(Stage.AGGREGATE, ["aggregate", i], base))
             elif task.condition_requirement and self.provider.enabled("requirement", runtime):
                 listing = session.get(Listing, payload["listing_id"])
@@ -428,7 +466,8 @@ class Pipeline:
                 following.append(node(Stage.ANALYZE, ["requirement", i, row.payload["observation_id"], key], {**base, "role": "requirement", "cache_key": key, "http": True,
                     "model_cfg": self.model_config("requirement", runtime), "provider_gate": self.provider_gate("requirement", runtime)}))
             else:
-                row.payload = {**row.payload, "requirement_match": None, "requirement_done": True}
+                row.payload = {**row.payload, "requirement_match": None, "requirement_done": True,
+                    "requirement_reason": "未设置需求，无需匹配" if not task.condition_requirement else "未配置可用的文本模型，请检查模型设置"}
                 following.extend(self._after_requirement(session, row, base, runtime))
         return {"next": following}
 
@@ -436,7 +475,8 @@ class Pipeline:
         if row.payload.get("media_done"):
             return self._ready_for_value(session, row, base, runtime)
         if row.payload.get("requirement_match") is False or not self.provider.enabled("visual", runtime):
-            row.payload = {**row.payload, "condition_score": None, "visual_scope": None}
+            reason = "需求不匹配，已跳过品相分析" if row.payload.get("requirement_match") is False else "视觉模型未启用或未配置，请检查模型设置"
+            row.payload = {**row.payload, "condition_score": None, "visual_scope": None, "media": {"error": reason}}
             return self._ready_for_value(session, row, base, runtime)
         row.payload = {**row.payload, "status": "media"}
         return [node(Stage.MEDIA, ["media", row.id, row.payload["observation_id"]], {**base, "role": "media"})]
@@ -578,6 +618,8 @@ class Pipeline:
             per_offer_results={candidate.key: values}, record_observations=False)
         final = session.get(OfferEvaluationRecord, ids[0])
         final.payload = {**final.payload, "run_id": run.id, "status": "ready", "media": values.get("media"),
+                         "requirement_reason": values.get("requirement_reason"),
+                         "requirement_done": values.get("requirement_done", False),
                          "value_score": values.get("value_score"), "media_cache_key": values.get("media_cache_key")}
         original.payload = {**original.payload, "status": "completed", "final_id": final.id}
         if final.payload["eligible"]:
@@ -735,15 +777,23 @@ class Pipeline:
                 session.commit()
 
     def failed(self, session, work):
+        message = ((work.output or {}).get("error") or {}).get("message") or "本轮步骤失败，保留证据并等待后续重试"
         ids = work.payload.get("eval_ids") or [work.payload.get("eval_id")]
         for i in ids:
             row = session.get(OfferEvaluationRecord, i) if i else None
             if row and row.payload.get("status") != "completed":
-                row.payload = {**row.payload, "status": "unverified", "eligible": False,
-                               "reason": "本轮步骤失败，保留证据并等待后续重试"}
+                row.payload = {**row.payload, "status": "unverified", "eligible": False, "reason": message}
+                role = work.payload.get("role", "")
+                if role.startswith("requirement"):
+                    row.payload = {**row.payload, "requirement_match": None, "requirement_reason": "需求匹配失败：" + message}
+                elif role == "visual" or work.stage == Stage.MEDIA.value:
+                    row.payload = {**row.payload, "condition_score": None, "media": {"error": "品相分析失败：" + message}}
+        run = session.get(TaskRun, work.run_id)
         task = session.get(WatchTask, work.task_id)
-        if task:
-            task.last_error = f"{work.stage} 阶段未完成，未完成项将保留重试"
+        if run and run.kind == "crawl" and task:
+            label = {"search": "闲鱼搜索", "detail": "读取商品详情", "parse": "解析商品",
+                     "media": "读取媒体", "analyze": "分析商品", "aggregate": "汇总结果"}.get(work.stage, "执行任务")
+            task.last_error = f"{label}失败。{message}。"
 
     def delivery_events(self, now):
         from sqlalchemy import or_
@@ -854,7 +904,8 @@ class Pipeline:
             description = listing.description
             media = [(r.kind, canonical(r.source_url), r.offer_key) for r in session.query(MediaAsset).filter(
                 MediaAsset.listing_id == listing.id, MediaAsset.source_url != "", MediaAsset.status != "superseded")]
-            offers = [(r.offer_key, r.attributes) for r in session.query(ListingOffer).filter_by(listing_id=listing.id)]
+            offers = [(r.offer_key, r.attributes) for r in session.query(ListingOffer).filter_by(
+                listing_id=listing.id, seen_in_latest_detail=True)]
         else:
             description = detail["description"]
             media = [(r["kind"], canonical(r["url"]), r["offer_key"]) for r in detail["media"]]

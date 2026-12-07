@@ -6,11 +6,11 @@ from goodprice.analysis.json_extract import extract_json_object
 from goodprice.media.types import MediaSelection
 from goodprice.offers.types import OfferCandidate
 
-PROMPT_VERSION = "media-evidence-1"
+PROMPT_VERSION = "media-evidence-2"
 SYSTEM = """根据提供的商品媒体证据评估品相。卖家声明不等于观察事实。
 视频帧仅覆盖列出的采样时间，不能声称看过整个视频、音频或验证动态故障。
 不判断实际售价，不推断未证实的型号/容量。不把样品品相当成特定SKU实物品相。
-返回JSON: condition_score(0到10或null), observations/seller_claims/conflicts/unverified(数组，
+返回JSON: condition_score(0到10的整数或null), observations/seller_claims/conflicts/unverified(数组，
 每项{text:字符串,evidence_ids:本次提供的编号数组})。任何观察和分数必须有本次证据支持。
 """
 
@@ -35,9 +35,11 @@ def validate_evidence_references(verdict: dict, allowed_ids: set[str]) -> dict:
             cleaned.append({"text": str(item.get("text", ""))[:1000], "evidence_ids": ids})
         result[field] = cleaned
     score = verdict.get("condition_score")
-    if score is not None and (type(score) is not int or not 0 <= score <= 10 or not cited):
+    if score is not None and (type(score) not in (int, float) or not 0 <= score <= 10 or not cited):
         raise ValueError("品相评分缺少有效证据或超出范围")
-    result["condition_score"] = score
+    # Some compatible models return 8.0 or 8.5 despite the integer contract.
+    # Round down so normalization never helps an item cross a condition gate.
+    result["condition_score"] = int(score) if score is not None else None
     return result
 
 

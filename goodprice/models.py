@@ -56,6 +56,7 @@ class Listing(Base):
     external_id: Mapped[str] = mapped_column(String(200))
     title: Mapped[str] = mapped_column(String(500))
     price: Mapped[float] = mapped_column(Float)
+    price_label: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     offer_price_cents: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     offer_verified_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     offer_task_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -76,6 +77,7 @@ class Listing(Base):
     seller_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     seller_risk: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
     blocked: Mapped[bool] = mapped_column(default=False)
+    blocked_by_user: Mapped[bool] = mapped_column(default=False)
     satisfaction: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(20), default="active")
     missed_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -139,6 +141,19 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(Text, default="")
 
 
+class XianyuVerification(Base):
+    __tablename__ = "xianyu_verification"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token: Mapped[str] = mapped_column(String(32))
+    stage: Mapped[str] = mapped_column(String(20))
+    target: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    account_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    task_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    listing_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
 class SchemaVersion(Base):
     __tablename__ = "schema_versions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -166,6 +181,7 @@ class ListingOffer(Base):
     price_evidence_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     price_valid_until: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     price_task_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    price_target_match: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     observations: Mapped[list["OfferObservation"]] = relationship(cascade="all, delete-orphan")
     quotes: Mapped[list["ManualQuote"]] = relationship(cascade="all, delete-orphan")
     evaluations: Mapped[list["OfferEvaluationRecord"]] = relationship(cascade="all, delete-orphan")

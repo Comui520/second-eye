@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
-FIELDS = {"task_id", "show", "sort", "price_state", "loaded", "published_within"}
+from goodprice.crawler.publication import THREE_DAYS_MINUTES
+
+FIELDS = {"task_id", "show", "sort", "price_state", "loaded", "published_within", "budget"}
 
 
 @dataclass(frozen=True)
@@ -12,6 +14,7 @@ class ListContext:
     price_state: str = "all"
     loaded: int = 100
     published_within: int | None = None
+    budget: str = "within"
 
     @classmethod
     def from_query(cls, query):
@@ -23,13 +26,16 @@ class ListContext:
         raw_loaded = single("loaded", "100")
         loaded = min(1000, max(100, int(raw_loaded))) if raw_loaded.isascii() and raw_loaded.isdigit() else 100
         raw_window = single("published_within", "")
-        published_within = int(raw_window) if raw_window.isascii() and raw_window.isdigit() and 0 < int(raw_window) <= 1440 else None
+        published_within = int(raw_window) if raw_window.isascii() and raw_window.isdigit() else None
+        if published_within is not None and not 0 < published_within <= THREE_DAYS_MINUTES:
+            published_within = None
         def choice(name, options, default):
             raw = single(name, default)
             return raw if raw in options else default
         return cls(task_id, choice("show", {"active", "gone", "blocked", "all", "unseen"}, "active"),
                    choice("sort", {"satisfaction", "price_asc", "price_desc", "newest", "published"}, "satisfaction"),
-                   choice("price_state", {"all", "exact", "pending"}, "all"), loaded, published_within)
+                   choice("price_state", {"all", "exact", "pending"}, "all"), loaded, published_within,
+                   choice("budget", {"within", "outside", "all"}, "within"))
 
     def values(self):
         values = {"show": self.show, "sort": self.sort}
@@ -41,6 +47,8 @@ class ListContext:
             values["loaded"] = str(self.loaded)
         if self.published_within is not None:
             values["published_within"] = str(self.published_within)
+        if self.budget != "within":
+            values["budget"] = self.budget
         return values
 
     def url(self, path="/listings"):

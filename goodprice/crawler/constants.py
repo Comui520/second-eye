@@ -11,6 +11,7 @@ USER_AGENT = (
 
 GOOFISH_ORIGIN = "https://www.goofish.com"
 GOOFISH_HOME = f"{GOOFISH_ORIGIN}/"
+CHROME_DOWNLOAD_URL = "https://www.google.com/intl/zh-CN/chrome/"
 
 # Playwright 超时/等待（毫秒），原先散落在 xianyu.py 各处。
 NAV_TIMEOUT_MS = 45000

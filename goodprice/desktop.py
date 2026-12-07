@@ -359,6 +359,7 @@ class ServerProcess:
 def _verify_tools(data_dir: Path):
     from playwright.sync_api import sync_playwright
 
+    from goodprice.crawler.login import LoginSession
     from goodprice.media.frames import extract_frames
 
     tools = {name: shutil.which(name) for name in ("ffmpeg", "ffprobe")}
@@ -370,7 +371,14 @@ def _verify_tools(data_dir: Path):
                 page.set_content("<title>SecondEye bundle check</title>")
                 if page.title() != "SecondEye bundle check":
                     raise RuntimeError("Chromium 页面验收失败")
+        login = LoginSession(None, profile_dir=data_dir / "smoke-login-profile")
+        with login._launch_interactive_context(playwright, headless=True) as context:
+            page = context.new_page()
+            page.set_content("<title>SecondEye verification browser check</title>")
+            if page.title() != "SecondEye verification browser check":
+                raise RuntimeError("人工验证浏览器页面验收失败")
     result = {"chromium_headless": True, "chromium_headed": True,
+              "verification_browser": login.browser_name,
               "ffmpeg": media_available, "ffprobe": media_available}
     if not media_available:
         return result
@@ -452,7 +460,8 @@ def smoke_test(data_dir: Path) -> int:
             server = ServerProcess(isolated, with_scheduler=False, verify_tools=True)
             try:
                 url = server.start(timeout=120)
-                for path in ("/healthz", "/", "/settings", "/static/htmx.min.js", "/static/app.css"):
+                for path in ("/healthz", "/", "/tasks", "/listings", "/settings", "/static/htmx.min.js",
+                             "/static/app.css", "/static/workspace.css", "/static/tasks.css", "/static/guide.css"):
                     with urlopen(url + path, timeout=10) as response:
                         if response.status != 200 or not response.read():
                             raise RuntimeError(f"HTTP 验收失败 {path}")
@@ -495,11 +504,13 @@ def _control_window(args):
     import tkinter as tk
     from tkinter import messagebox, ttk
 
+    from goodprice.crawler.constants import CHROME_DOWNLOAD_URL
+
     server = ServerProcess(args.data_dir)
     updates = queue.Queue()
     window = tk.Tk()
     window.title("SecondEye 闲鱼盯价助手")
-    window.geometry("430x190")
+    window.minsize(430, 220)
     window.resizable(False, False)
     frame = ttk.Frame(window, padding=22)
     frame.pack(fill="both", expand=True)
@@ -535,6 +546,11 @@ def _control_window(args):
         threading.Thread(target=stop, daemon=True, name="desktop-stop").start()
 
     ttk.Button(actions, text="退出", command=close_window).pack(side="right")
+    browser_help = ttk.Frame(frame)
+    browser_help.pack(fill="x", pady=(14, 0))
+    ttk.Label(browser_help, text="推荐搭配 Google Chrome 使用").pack(side="left")
+    ttk.Button(browser_help, text="Chrome 官方下载",
+               command=lambda: webbrowser.open(CHROME_DOWNLOAD_URL)).pack(side="left", padx=(8, 0))
     window.protocol("WM_DELETE_WINDOW", close_window)
 
     def start():

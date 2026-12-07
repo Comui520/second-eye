@@ -42,4 +42,5 @@ def base_settings(tmp_db, tmp_path):
         _env_file=None,
         default_crawl_interval_minutes=20,
         default_crawl_jitter_minutes=0,
+        media_tools_auto_download=False,
     )

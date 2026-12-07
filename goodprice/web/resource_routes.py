@@ -1,10 +1,10 @@
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse
 
 from goodprice.execution.limits import ResourceLimits
 from goodprice.resources import detect_resources, recommend_profile, resource_profile
+from goodprice.web.settings_sections import render_section_error, saved_settings
 
 router = APIRouter()
 RESOURCE_LABELS = {
@@ -18,7 +18,7 @@ RESOURCE_LABELS = {
     "execution_task_items": "单任务未完成步骤（1–60）",
     "execution_run_details": "每轮详情预算（1–100）",
     "execution_run_http_attempts": "每轮模型 HTTP 尝试（1–200）",
-    "execution_run_minutes": "每轮墙钟预算（5–60分钟）",
+    "execution_run_minutes": "每轮最长用时（5–60 分钟）",
 }
 
 
@@ -41,14 +41,20 @@ def effective_resources(request):
 @router.post("/settings/resources/apply-profile")
 async def apply_profile(request: Request):
     form = await request.form()
+
+    def invalid(message):
+        if "text/html" in request.headers.get("accept", ""):
+            return render_section_error(request, "resources", message, form, {}, action="profile")
+        raise HTTPException(422, message)
+
     if form.get("confirm") != "1" or set(form) - {"name", "confirm"}:
-        raise HTTPException(422, "请明确确认应用资源配置")
+        return invalid("请勾选确认后再应用所选资源配置。")
     try:
         values = resource_profile(form.get("name", ""))
     except ValueError:
-        raise HTTPException(422, "未知资源配置") from None
+        return invalid("请从「低占用」或「均衡」中选择资源配置。")
     runtime = request.app.state.settings_service.set_many({k: str(v) for k, v in values.items()})
     coordinator = getattr(request.app.state, "coordinator", None)
     if coordinator:
         coordinator.update_limits(ResourceLimits.from_settings(runtime))
-    return RedirectResponse("/settings#resources", status_code=303)
+    return saved_settings("resources", "资源配置已应用")

@@ -23,3 +23,4 @@ video/
 # Personal Windows convenience launchers (not part of the portable project interface)
 /start-*.cmd
 /scripts/start-*.ps1
+!/scripts/start-docker.ps1

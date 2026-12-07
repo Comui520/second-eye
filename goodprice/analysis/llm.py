@@ -100,6 +100,22 @@ class LLMClient:
     def enabled(self) -> bool:
         return bool(self.base_url and self.api_key and self.model)
 
+    def list_models(self) -> list[str]:
+        """Return the model IDs exposed by the configured provider."""
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        with httpx.Client(transport=self._transport, timeout=self.timeout) as client:
+            response = client.get(f"{self.base_url}/models", headers=headers)
+            response.raise_for_status()
+            payload = response.json()
+        entries = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            raise ValueError("模型列表格式无效")
+        model_ids = {row["id"].strip() for row in entries if isinstance(row, dict)
+                     and isinstance(row.get("id"), str) and row["id"].strip()}
+        if entries and not model_ids:
+            raise ValueError("模型列表没有可用的模型 ID")
+        return sorted(model_ids, key=lambda value: (value.casefold(), value))
+
     def analyze_requirement(
         self, title: str, description: str = "", requirement: str = ""
     ) -> dict[str, Any]:

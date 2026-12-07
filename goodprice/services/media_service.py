@@ -87,14 +87,14 @@ class MediaService:
             for row in rows:
                 if row.status == "superseded":
                     continue
-                available = False
+                available, cache_path_valid = False, True
                 if row.relative_path:
                     try:
-                        path = self.processor.budget.checked(self.processor.budget.root / row.relative_path)
-                        available = path.is_file()
+                        path = self.processor.budget.preview_path(self.processor.budget.root / row.relative_path)
+                        available = row.kind in {"image", "frame"} and path.is_file()
                     except ValueError:
-                        pass
-                viewable = available or (row.kind == "image" and bool(row.source_url) and row.status != "unsupported")
+                        cache_path_valid = False
+                viewable = available or (cache_path_valid and row.kind == "image" and bool(row.source_url) and row.status != "unsupported")
                 result.append({"id": row.id, "evidence_id": row.key.removeprefix("evidence:"),
                     "kind": row.kind, "offer_key": row.offer_key, "timestamp_ms": row.timestamp_ms,
                     "content_hash": row.content_hash, "status": row.status,

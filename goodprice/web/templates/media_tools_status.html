@@ -1,0 +1,31 @@
+{% set tools = media_capabilities.tools %}
+{% set preparing = tools.phase in ['checking', 'downloading', 'installing'] %}
+<div id="media-tools-status" class="settings-box settings-stack" aria-live="polite" data-ui-state="{{ tools.phase }}"
+  {% if preparing %}hx-get="/settings/media-tools/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <div class="settings-row">
+    <h3>视频工具</h3>
+    <span class="settings-tag">{{ '已就绪' if media_capabilities.ffmpeg_available else ('准备中' if preparing else '未就绪') }}</span>
+  </div>
+  {% if media_capabilities.ffmpeg_available %}
+    <p class="settings-note">FFmpeg 与 ffprobe 可用于视频抽帧。</p>
+  {% else %}
+    <p>{{ tools.message or '准备 FFmpeg 和 ffprobe 后即可使用视频抽帧。' }}</p>
+    {% if tools.phase == 'downloading' %}
+      <div>
+        {% if tools.total_bytes %}
+          <progress max="{{ tools.total_bytes }}" value="{{ tools.downloaded_bytes }}" aria-label="视频工具下载进度"></progress>
+          <p class="settings-note">{{ '%.1f'|format(tools.downloaded_bytes / 1048576) }} / {{ '%.1f'|format(tools.total_bytes / 1048576) }} MiB</p>
+        {% else %}
+          <progress aria-label="正在下载视频工具"></progress>
+          <p class="settings-note">已下载 {{ '%.1f'|format(tools.downloaded_bytes / 1048576) }} MiB</p>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if not preparing %}
+    <form method="post" action="/settings/media-tools/install" hx-post="/settings/media-tools/install" hx-target="#media-tools-status" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <button type="submit" class="btn btn-sm btn-outline">{{ '重试准备视频工具' if tools.phase == 'error' else '准备视频工具' }}</button>
+    </form>
+    {% endif %}
+    <p class="settings-note">下载使用已保存的代理，完成后校验文件并安装到应用数据目录。Docker 优先使用镜像内置工具。图片评估仍可进行。</p>
+  {% endif %}
+</div>

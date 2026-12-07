@@ -91,6 +91,30 @@ def test_live_crawl_inquiry_does_not_call_value_model_or_send(session_factory, b
     assert not notifier.messages
 
 
+def test_serial_pending_price_still_runs_requirement_and_condition(session_factory, base_settings):
+    from test_crawl_service import FakeAdapter, FakeLLM, _item, _service
+
+    from goodprice.crawler.parser import parse_detail_html
+
+    class Inquiry(FakeAdapter):
+        def fetch_detail(self, url):
+            return parse_detail_html('''<main data-item-detail><span data-item-price>1</span>
+              <span class="desc--x">价格私聊，屏幕完好</span>
+              <img class="ant-image-img" src="https://img.alicdn.com/bao/uploaded/real.jpg"></main>''')
+
+    task = TaskService(session_factory).create_task({"keyword": "camera", "condition_requirement": "屏幕完好"})
+    llm = FakeLLM()
+    crawl, notifier, _ = _service(session_factory, base_settings, adapter=Inquiry([_item()]), llm=llm)
+    crawl.run_task(task.id)
+    with session_factory() as session:
+        listing = session.query(Listing).one()
+        assert listing.requirement_match is True
+        assert listing.condition_score == 8
+        assert listing.value_score is None
+    assert len(llm.calls) == len(crawl.vision.calls) == 1
+    assert not llm.value_calls and not notifier.messages
+
+
 def test_pending_price_notifications_require_opt_in_and_are_deduplicated(session_factory, base_settings):
     from test_crawl_service import FakeAdapter, _item, _service
 

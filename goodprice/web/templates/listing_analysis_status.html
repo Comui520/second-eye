@@ -1,0 +1,27 @@
+{% if analysis_state == 'completed' and not analysis_fragment %}
+<p id="reanalysis-status" class="detail-muted analysis-complete" data-ui-state="completed">最近一次重新分析已完成</p>
+{% elif analysis_state %}
+<section id="reanalysis-status" class="surface detail-panel analysis-status" aria-labelledby="reanalysis-title"
+  data-ui-state="{{ analysis_state }}" {% if analysis_polling %}hx-get="{{ analysis_poll_url }}" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <div role="status" aria-live="polite">
+    <h2 id="reanalysis-title">{{ {'queued': '重新分析已排队', 'active': '正在重新分析', 'waiting_capacity': '重新分析正在等待运行资源',
+      'waiting_verification': '重新分析正在等待闲鱼验证',
+      'completed': '重新分析已完成', 'failed': '重新分析失败', 'deferred': '重新分析已延后', 'cancelled': '重新分析已取消'}.get(analysis_state, '重新分析状态已更新') }}</h2>
+    {% if analysis_failure %}
+    <p class="detail-muted">{{ analysis_failure.reason }}。{{ analysis_failure.recovery }}。</p>
+    {% elif analysis_state == 'completed' %}
+    <p class="detail-muted">可打开本次处理后的商品记录，查看规格标价和分析结果。</p>
+    {% elif analysis_state == 'cancelled' %}
+    <p class="detail-muted">原任务已停用、删除或修改。请确认任务条件后再试。</p>
+    {% elif analysis_state == 'waiting_verification' %}
+    <p class="detail-muted">闲鱼验证通过后会继续分析。可先查看已收录的商品信息。</p>
+    {% else %}
+    <p class="detail-muted">本次会读取商品详情和规格标价。可先查看已收录的信息。</p>
+    {% endif %}
+  </div>
+  {% if analysis_state == 'completed' %}<a href="{{ analysis_refresh_url }}" class="text-link">查看更新后的规格</a>
+  {% elif analysis_state == 'waiting_verification' %}<a href="/settings#account" class="text-link">前往闲鱼验证</a>
+  {% elif analysis_failure and analysis_failure.url %}<a href="{{ analysis_failure.url }}" class="text-link">打开{{ analysis_failure.action }}</a>
+  {% elif analysis_state == 'cancelled' and analysis_task %}<a href="/tasks/{{ analysis_task.id }}" class="text-link">查看原任务</a>{% endif %}
+</section>
+{% endif %}

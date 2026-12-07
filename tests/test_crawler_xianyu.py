@@ -1,4 +1,5 @@
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -6,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from goodprice.crawler import selectors as sel
-from goodprice.crawler.base import CrawlerAuthError
+from goodprice.crawler.base import CrawlerAuthError, CrawlerResponseError, CrawlerVerificationError
 from goodprice.crawler.xianyu import XianyuAdapter
 
 FIXTURE = Path(__file__).parent / "fixtures" / "xianyu_search.html"
@@ -34,14 +35,26 @@ class FakePage:
         self.wait_calls = 0
         self._goto_count = 0
         self.clicks = []
+        self.unavailable_options = set()
+        self.visible_frames = set()
         self.keyword = ""
         self.latest_sort_field = "create"
         self.latest_payload = None
+        self.request_started_at = None
+        self.detail_responses = []
+        self.response_handlers = []
 
     def goto(self, *args, **kwargs):
         self.keyword = parse_qs(urlsplit(args[0]).query).get("q", [""])[0]
         self._idx = min(self._goto_count, len(self._htmls) - 1)
         self._goto_count += 1
+        for response in self.detail_responses:
+            for handler in self.response_handlers:
+                handler(response)
+
+    def on(self, event, handler):
+        assert event == "response"
+        self.response_handlers.append(handler)
 
     def wait_for_selector(self, *args, **kwargs):
         if not self._wait_ok:
@@ -56,10 +69,14 @@ class FakePage:
     def content(self):
         return self._htmls[self._idx]
 
-    def inner_text(self, selector):
+    def inner_text(self, selector, **kwargs):
         return self._body_text
 
     def locator(self, selector):
+        if any(frame in selector for frame in self.visible_frames):
+            return FakeLocator(1)
+        if selector == sel.RESULT_CARD and "searchFeedList" in self.content():
+            return FakeLocator(1)
         count = self._fallback_count if selector == sel.RESULT_CARD_FALLBACK else 0
         return FakeLocator(count)
 
@@ -72,8 +89,10 @@ class FakePage:
             def __enter__(self):
                 self.value = SimpleNamespace(
                     url="https://h5api.m.goofish.com/h5/mtop.taobao.idlemtopsearch.pc.search/1.0/",
-                    request=SimpleNamespace(method="POST", post_data="data=" + json.dumps({
-                        "keyword": page.keyword, "sortField": page.latest_sort_field, "sortValue": "desc"})),
+                    request=SimpleNamespace(method="POST", timing={"startTime": page.request_started_at
+                        if page.request_started_at is not None else time.time() * 1000}, post_data="data=" + json.dumps({
+                        "keyword": page.keyword, "sortField": page.latest_sort_field, "sortValue": "desc",
+                        "fromFilter": True})),
                     json=lambda: page.latest_payload or {"ret": ["SUCCESS::调用成功"], "data": {}},
                 )
                 return self
@@ -89,13 +108,28 @@ class FakeTextLocator:
         self.first = self
 
     def count(self):
-        return 1
+        return int(self.is_visible())
+
+    def is_visible(self):
+        if hasattr(self.text, "fullmatch"):
+            return any(label not in self.page.unavailable_options and self.text.fullmatch(label)
+                       for label in ("新发布", "最新发布", "最新", "3天内", "3天内发布"))
+        return self.text not in self.page.unavailable_options
+
+    def filter(self, **kwargs):
+        return self
 
     def click(self, **kwargs):
+        self.wait_for(**kwargs)
+        if hasattr(self.text, "fullmatch"):
+            self.page.clicks.append(next(label for label in ("新发布", "最新发布", "3天内", "3天内发布")
+                                         if self.text.fullmatch(label) and label not in self.page.unavailable_options))
+            return
         self.page.clicks.append(self.text)
 
     def wait_for(self, **kwargs):
-        pass
+        if not self.is_visible():
+            raise TimeoutError("control unavailable")
 
 
 class FakeLocator:
@@ -104,6 +138,12 @@ class FakeLocator:
 
     def count(self):
         return self._count
+
+    def filter(self, **kwargs):
+        return self
+
+    def all_inner_texts(self):
+        return []
 
 
 class FakeContext:
@@ -193,11 +233,11 @@ def test_cookie_parsing():
     assert XianyuAdapter(cookie="")._cookies() == {}
 
 
-def test_search_raises_auth_error_when_results_stuck_loading():
+def test_search_reports_response_error_when_results_stuck_loading():
     html = "<html><body>加载中...</body></html>"
     page = FakePage(html, wait_ok=False, body_text="搜索 | 加载中... | 综合")
     adapter, _ = _adapter(page)
-    with pytest.raises(CrawlerAuthError, match="加载中"):
+    with pytest.raises(CrawlerResponseError, match="加载中"):
         adapter.search("iPhone")
 
 
@@ -230,6 +270,82 @@ def test_fetch_detail_parses_page():
     assert playwright.browser.context.cookies
 
 
+def detail_response(item_id, options, *, host="h5api.m.goofish.com", ret="SUCCESS"):
+    payload = {"ret": [ret], "data": {"itemDO": {"itemId": item_id, "skuList": [
+        {"itemId": item_id, "skuId": number, "priceInCent": cents, "quantity": 9,
+         "propertyList": [{"propertyText": "面值", "actualValueText": f"小程序{face}元的饮品拍这个"}]}
+        for number, (face, cents) in enumerate(options, 1)
+    ]}}}
+    return SimpleNamespace(url=f"https://{host}/h5/mtop.taobao.idle.pc.detail/1.0/",
+                           status=200, json=lambda: payload)
+
+
+def test_fetch_detail_reads_all_sku_prices_from_the_normal_detail_response():
+    options = [(19, 1680), (20, 1750), (22, 1900), (15, 1350), (13, 1150), (23, 2000),
+               (18, 1620), (28, 2200), (21, 1800), (25, 2100), (17, 1530)]
+    page = FakePage('<main data-item-detail><p data-item-description>部分门店价格私聊</p>'
+                    '<div data-item-price>¥11.50–¥22.00</div></main>')
+    page.detail_responses = [detail_response(1001, options)]
+    adapter, _ = _adapter(page)
+    detail = adapter.fetch_detail("https://www.goofish.com/item?id=1001")
+    assert len(detail.offers) == 11
+    assert [(offer.attributes["面值"], offer.claims[0].amount_cents) for offer in detail.offers] == [
+        (f"小程序{face}元的饮品拍这个", cents) for face, cents in options]
+    assert all(offer.availability == "available" and any(claim.kind == "inquiry" for claim in offer.claims)
+               for offer in detail.offers)
+    assert page._goto_count == 1 and not page.clicks
+
+
+@pytest.mark.parametrize("invalid_response", [
+    detail_response(2002, [(13, 1150)]),
+    detail_response(1001, [(13, 1150)], host="invalid.test"),
+    detail_response(1001, [(13, 1150)], ret="FAIL_SYS_SERVICE"),
+])
+def test_fetch_detail_keeps_html_when_the_sku_response_cannot_be_verified(invalid_response):
+    page = FakePage(DETAIL_FIXTURE.read_text(encoding="utf-8"))
+    page.detail_responses = [invalid_response]
+    adapter, _ = _adapter(page)
+    detail = adapter.fetch_detail("https://www.goofish.com/item?id=1001")
+    assert [offer.key for offer in detail.offers] == ["default"]
+    assert "屏幕完好" in detail.description
+
+
+def test_fetch_detail_surfaces_verification_even_if_diagnostic_requests_follow():
+    page = FakePage('<main>加载中</main>')
+    page.detail_responses = [detail_response(1001, [], ret="FAIL_SYS_USER_VALIDATE")] + [
+        SimpleNamespace(url="https://h5api.m.goofish.com/h5/mtop.taobao.idle.pc.detail/1.0/extra",
+                        status=200, json=lambda: {}) for _ in range(5)]
+    adapter, _ = _adapter(page)
+    with pytest.raises(CrawlerVerificationError, match="人工验证"):
+        adapter.fetch_detail("https://www.goofish.com/item?id=1001")
+
+
+def test_fetch_detail_rejects_unrecognized_placeholder_and_visible_verification():
+    page = FakePage('<main>加载中</main>')
+    adapter, _ = _adapter(page)
+    with pytest.raises(CrawlerResponseError, match="商品详情"):
+        adapter.fetch_detail("https://www.goofish.com/item?id=1001")
+    page.visible_frames.add("captcha")
+    with pytest.raises(CrawlerVerificationError, match="人工验证"):
+        adapter.fetch_detail("https://www.goofish.com/item?id=1001")
+
+
+@pytest.mark.parametrize("html", [
+    '''<div class="item-main-info--test"><div class="tips--test"><div class="value--test">
+    <span class="price--test">11.50</span></div><span>价格面议</span></div>
+    <button data-sku-selector>选择规格</button></div>''',
+    '''<main data-item-detail><div data-sku-id="1" data-attributes='{"面值":"小程序13元的饮品拍这个"}'
+    data-price="价格面议"></div></main>''',
+])
+def test_pc_sku_display_price_does_not_remove_page_inquiry_evidence(html):
+    page = FakePage(html)
+    page.detail_responses = [detail_response(1001, [(13, 1150)])]
+    adapter, _ = _adapter(page)
+    offer = adapter.fetch_detail("https://www.goofish.com/item?id=1001").offers[0]
+    assert offer.claims[0].amount_cents == 1150
+    assert any(claim.kind == "inquiry" for claim in offer.claims)
+
+
 def test_fetch_seller_parses_page():
     html = SELLER_FIXTURE.read_text(encoding="utf-8")
     adapter, _ = _adapter(FakePage(html))
@@ -238,12 +354,37 @@ def test_fetch_seller_parses_page():
     assert data.total_count == 194
 
 
+def test_fetch_seller_reports_a_visible_platform_verification_notice():
+    class ChallengedPage(FakePage):
+        def locator(self, selector):
+            if "baxia-dialog" in selector:
+                notice = FakeLocator(1)
+                notice.all_inner_texts = lambda: ["请完成人机验证后继续"]
+                return notice
+            return super().locator(selector)
+
+    adapter, _ = _adapter(ChallengedPage(SELLER_FIXTURE.read_text(encoding="utf-8")))
+    with pytest.raises(CrawlerVerificationError, match="人工验证"):
+        adapter.fetch_seller("2672367114")
+
+
 def test_browser_latest_is_confirmed_from_actual_search_request():
+    from test_crawler_mtop import item, payload
+
     page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    page.latest_payload = payload([item("1001"), item("1002")])
     adapter, _ = _adapter(page)
     rows = adapter.search("相机", attempts=1)
     assert len(rows) == 2 and page.clicks == ["新发布", "最新"]
     assert adapter.last_search_info["sort"] == "create_desc"
+
+
+def test_browser_dom_fallback_does_not_claim_order_from_an_unreadable_response():
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    adapter, _ = _adapter(page)
+    assert adapter.search("相机", attempts=1)
+    assert adapter.last_search_info["sort"] == "unverified"
+    assert adapter.last_search_info["truncated"]
 
 
 def test_browser_does_not_claim_latest_when_sort_request_is_wrong():
@@ -251,6 +392,72 @@ def test_browser_does_not_claim_latest_when_sort_request_is_wrong():
     page.latest_sort_field = "modify"
     adapter, _ = _adapter(page)
     with pytest.raises(RuntimeError):
+        adapter.search("相机", attempts=1)
+
+
+@pytest.mark.parametrize("label", ["3天内", "3天内发布"])
+def test_browser_accepts_recent_window_when_latest_is_removed(label):
+    from test_crawler_mtop import item, payload
+
+    page = FakePage("")
+    page.unavailable_options = {"最新", "3天内", "3天内发布"} - {label}
+    page.latest_sort_field = "modify"
+    page.latest_payload = payload([item("one")])
+    adapter, _ = _adapter(page)
+    assert [row.external_id for row in adapter.search("相机", attempts=1)] == ["one"]
+    assert page.clicks == ["新发布", label]
+    assert adapter.last_search_info["sort"] != "create_desc"
+    assert adapter.last_search_info["window_minutes"] == 4320
+
+
+def test_recent_filter_does_not_claim_a_response_started_before_the_click():
+    from test_crawler_mtop import item, payload
+
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    page.unavailable_options = {"最新"}
+    page.request_started_at = 0
+    page.latest_payload = payload([item("stale")])
+    adapter, _ = _adapter(page)
+    assert [row.external_id for row in adapter.search("相机", attempts=1)] == ["1001", "1002"]
+    assert "window_minutes" not in adapter.last_search_info
+
+
+def test_browser_does_not_treat_a_listing_title_as_a_login_or_verification_prompt():
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"), body_text="扫码登录扫码枪\n安全验证测试设备")
+    adapter, _ = _adapter(page)
+    assert adapter.search("相机", attempts=1)
+
+
+def test_browser_treats_visible_empty_state_as_empty():
+    page = FakePage("", wait_ok=False, body_text="小闲鱼没有找到你想要的宝贝~")
+    adapter, _ = _adapter(page)
+    assert adapter.search("相机", attempts=1) == []
+
+
+def test_browser_reports_verification_instead_of_empty_feed():
+    page = FakePage("", wait_ok=False, body_text="请完成安全验证\n小闲鱼没有找到你想要的宝贝~")
+    adapter, _ = _adapter(page)
+    with pytest.raises(CrawlerVerificationError):
+        adapter.search("相机", attempts=1)
+
+
+@pytest.mark.parametrize("frame, error", [
+    ("passport.goofish.com/mini_login", CrawlerAuthError),
+    ("sec.taobao.com", CrawlerVerificationError),
+])
+def test_browser_rejects_feed_behind_a_visible_login_or_verification_frame(frame, error):
+    page = FakePage(FIXTURE.read_text(encoding="utf-8"))
+    page.visible_frames.add(frame)
+    adapter, _ = _adapter(page)
+    with pytest.raises(error):
+        adapter.search("相机", attempts=1)
+    assert page.clicks == []
+
+
+def test_browser_does_not_treat_unparseable_cards_as_empty_feed():
+    page = FakePage('<div data-spm="searchFeedList"><a href="/item?id=1">未知商品卡片</a></div>')
+    adapter, _ = _adapter(page)
+    with pytest.raises(CrawlerResponseError):
         adapter.search("相机", attempts=1)
 
 

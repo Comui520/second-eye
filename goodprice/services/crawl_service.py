@@ -96,6 +96,7 @@ class CrawlService:
                 external_id=data.external_id,
                 title=data.title,
                 price=data.price,
+                price_label=data.price_label,
                 url=data.url,
                 image_urls=data.image_urls,
                 seller=data.seller,
@@ -110,6 +111,7 @@ class CrawlService:
         if abs(listing.price - data.price) > 0.001:
             listing.price = data.price
             session.add(PriceSnapshot(listing_id=listing.id, price=data.price))
+        listing.price_label = data.price_label
         listing.last_seen_at = datetime.now()
         if listing.published_at is None and data.published_at is not None:
             listing.published_at = data.published_at

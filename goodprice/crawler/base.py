@@ -16,6 +16,7 @@ class ListingData:
     seller: Optional[str] = None
     location: Optional[str] = None
     published_at: Optional[datetime] = None
+    price_label: Optional[str] = None
 
 
 @dataclass
@@ -45,9 +46,21 @@ class CrawlerAuthError(RuntimeError):
     """登录态失效或需要登录。"""
 
 
+class CrawlerLoginRequiredError(CrawlerAuthError):
+    """No authenticated marketplace session has been configured."""
+
+
 class CrawlerVerificationError(CrawlerAuthError):
     """The platform requires human verification or has denied access."""
 
 
 class CrawlerResponseError(RuntimeError):
     """The response does not contain the supported search schema."""
+
+
+class CrawlerNetworkError(RuntimeError):
+    """A marketplace request failed before a usable response."""
+
+
+class CrawlerBrowserError(RuntimeError):
+    """The local search browser could not start."""

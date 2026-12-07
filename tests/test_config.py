@@ -43,6 +43,16 @@ def test_vision_api_format_env_override(monkeypatch):
     assert Settings(_env_file=None).vision_api_format == "responses"
 
 
+def test_saved_and_environment_model_fields_trim_pasted_whitespace(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "  saved-example  ")
+    settings = Settings(_env_file=None, llm_base_url="  https://provider.invalid/v1  ",
+                        llm_model=" text-example ", vision_api_key=" image-example ")
+    assert settings.llm_api_key == "saved-example"
+    assert settings.llm_base_url == "https://provider.invalid/v1"
+    assert settings.llm_model == "text-example"
+    assert settings.vision_api_key == "image-example"
+
+
 def test_wecom_webhook_setting(monkeypatch):
     monkeypatch.setenv("WECOM_WEBHOOK", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc")
     assert Settings(_env_file=None).wecom_webhook == "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc"

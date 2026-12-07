@@ -2,6 +2,7 @@ services:
   second-eye:
     build:
       context: .
+      target: ${SECOND_EYE_BUILD_TARGET:-runtime}
       args:
         HTTP_PROXY: ${PROXY:-}
         HTTPS_PROXY: ${PROXY:-}
@@ -20,6 +21,7 @@ services:
       TZ: Asia/Shanghai
       RUNTIME_MODE: docker
       ENABLE_NOVNC: ${ENABLE_NOVNC:-0}
+      NOVNC_PORT: ${NOVNC_PORT:-16080}
       NOVNC_PASSWORD_FILE: ${NOVNC_PASSWORD_FILE:-/app/data/.novnc-password}
     volumes:
       - ./data:/app/data

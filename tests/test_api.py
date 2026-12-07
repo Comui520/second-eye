@@ -140,6 +140,7 @@ def test_tasks_progress_fragment(base_settings, session_factory):
                 title="本次运行新商品",
                 price=88.0,
                 url="https://x/9001",
+                task_id=task["id"],
                 first_seen_at=datetime.now(),
             )
         )
@@ -170,7 +171,7 @@ def test_listings_partial_and_poll(base_settings, session_factory):
     assert response.status_code == 200
     assert "列表页商品" in response.text
     assert 'id="listings-grid"' in response.text
-    assert "aspect-[3/4]" in response.text  # 竖版卡片图片区
+    assert 'class="listing-photo ' in response.text  # 商品图区由共享样式控制比例
 
     task = client.post("/api/tasks", json={"keyword": "k"}).json()
     client.app.state.guard.try_start(task["id"])
@@ -350,7 +351,7 @@ def test_listing_detail_page_shows_analysis_blocks(base_settings, session_factor
     assert "性价比" in page.text and "8/10" in page.text
     assert "本批最优" not in page.text  # 旧分析缺少规格/确价证据，不继续冒充当前推荐。
     assert "兵哥哥" in page.text and "风险低" in page.text
-    assert "规格" in page.text and "最低价" in page.text and "580.0" in page.text
+    assert "规格" in page.text and "最低价" in page.text and "¥580" in page.text
     assert "首见价" in page.text and "降幅" in page.text
     assert "跳转商品页" in page.text
     assert "重新分析" in page.text and f"/listings/{listing_id}/reanalyze" in page.text
@@ -461,7 +462,7 @@ def test_settings_login_route_and_status(base_settings, session_factory):
     assert resp.status_code == 303
     assert "toast" in resp.headers["location"]
     page = client.get("/settings")
-    assert "一键登录" in page.text
+    assert "正在验证登录" in page.text
     frag = client.get("/settings/login-status")
     assert frag.status_code == 200
     assert "正在打开浏览器窗口" in frag.text
@@ -521,11 +522,17 @@ def test_listings_delete_single_and_batch(base_settings, session_factory):
 
 
 def test_settings_page_layout(base_settings, session_factory):
+    from bs4 import BeautifulSoup
+
     client = _client(base_settings, session_factory)
     page = client.get("/settings")
     assert page.status_code == 200
-    assert "消息通知" in page.text
-    assert "max-w-4xl mx-auto" in page.text
+    document = BeautifulSoup(page.text, "html.parser")
+    anchors = document.select('nav[aria-label="设置分类"] a')
+    assert [anchor["href"] for anchor in anchors] == [
+        "#account", "#models", "#notifications", "#resources", "#media", "#deployment",
+    ]
+    assert all(document.select_one(anchor["href"]) for anchor in anchors)
 
 
 def test_settings_save(base_settings, session_factory):

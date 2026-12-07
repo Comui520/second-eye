@@ -1,63 +1,88 @@
 {% extends "base.html" %}
 {% block title %}命中列表 - 闲鱼盯价助手{% endblock %}
+{% block page_description %}<p class="page-description">查看监控收录的商品，核对价格和规格。</p>{% endblock %}
+{% block page_actions %}<a href="{{ '/tasks/' ~ task_id if task_id else '/tasks' }}" class="btn btn-outline">{{ '查看监控任务' if task_id else '管理监控任务' }} <span aria-hidden="true">→</span></a>{% endblock %}
 {% block content %}
-<form method="get" action="/listings" class="flex flex-wrap items-center gap-3 mb-4">
-  <select name="task_id" class="border rounded px-3 py-2" onchange="this.form.submit()">
-    <option value="">全部任务</option>
-    {% for t in tasks %}<option value="{{ t.id }}" {{ 'selected' if (task_id|string) == (t.id|string) }}>{{ t.keyword }}</option>{% endfor %}
-  </select>
-  <select name="sort" class="border rounded px-3 py-2" onchange="this.form.submit()">
-    <option value="satisfaction" {{ 'selected' if sort == 'satisfaction' }}>按满足程度</option>
-    <option value="price_asc" {{ 'selected' if sort == 'price_asc' }}>价格升序</option>
-    <option value="price_desc" {{ 'selected' if sort == 'price_desc' }}>价格降序</option>
-    <option value="newest" {{ 'selected' if sort == 'newest' }}>最新发现</option>
-    <option value="published" {{ 'selected' if sort == 'published' }}>最新发布</option>
-  </select>
-  <select name="show" class="border rounded px-3 py-2" onchange="this.form.submit()">
-    <option value="active" {{ 'selected' if show == 'active' }}>在售</option>
-    <option value="gone" {{ 'selected' if show == 'gone' }}>已下架</option>
-    <option value="unseen" {{ 'selected' if show == 'unseen' }}>本轮未见</option>
-    <option value="blocked" {{ 'selected' if show == 'blocked' }}>已拉黑</option>
-    <option value="all" {{ 'selected' if show == 'all' }}>全部</option>
-  </select>
-  <select name="price_state" aria-label="价格状态" class="border rounded px-3 py-2" onchange="this.form.submit()">
-    <option value="all" {{ 'selected' if price_state == 'all' }}>全部价格状态</option>
-    <option value="exact" {{ 'selected' if price_state == 'exact' }}>已有核实规格价</option>
-    <option value="pending" {{ 'selected' if price_state == 'pending' }}>价格待确认</option>
-  </select>
-  <button class="btn btn-primary">筛选</button>
-  <select name="published_within" aria-label="发布时间" class="border rounded px-3 py-2" onchange="this.form.submit()">
-    <option value="">不限发布时间</option>
-    {% for minutes, label in [(10, '10分钟内'), (30, '30分钟内'), (60, '1小时内'), (1440, '1天内')] %}
-    <option value="{{ minutes }}" {{ 'selected' if published_within == minutes }}>{{ label }}发布</option>
-    {% endfor %}
-  </select>
-</form>
-<p class="text-xs text-gray-500 mb-3">发布时间由平台提供，未知时间不计入时间筛选。抓取周期、平台索引和分析队列会影响发现与通知时延。</p>
-{% if running_ids %}
+<section class="surface filter-panel" aria-label="商品筛选">
+  <header class="filter-heading">
+    <h2>筛选</h2>
+    <details class="filter-explainer">
+      <summary>筛选规则</summary>
+      <ul>
+        <li>预算以目标规格的核实价为准。默认保留待核价商品。</li>
+        <li>价格排序优先使用目标规格核实价，其余商品用搜索标价。遇到区间时按下限排序。</li>
+        <li>「多轮未见」表示搜索连续未返回此商品。可去闲鱼确认是否仍可购买。</li>
+        <li>发布时间按北京时间显示。选择时间范围后，只显示闲鱼提供了发布时间的商品。</li>
+      </ul>
+    </details>
+    <a href="/listings" class="text-link filter-reset">重置</a>
+  </header>
+  <form method="get" action="/listings" class="filter-bar">
+    <label class="filter-field">监控任务
+      <select name="task_id" onchange="this.form.submit()">
+        <option value="">全部任务</option>
+        {% for t in tasks %}<option value="{{ t.id }}" {{ 'selected' if (task_id|string) == (t.id|string) }}>{{ t.name ~ ' · ' if t.name and t.name != t.keyword }}{{ t.keyword }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="filter-field">跟踪状态
+      <select name="show" onchange="this.form.submit()">
+        <option value="active" {{ 'selected' if show == 'active' }}>近期可见</option>
+        <option value="gone" {{ 'selected' if show == 'gone' }}>已下架</option>
+        <option value="unseen" {{ 'selected' if show == 'unseen' }}>多轮未见</option>
+        <option value="blocked" {{ 'selected' if show == 'blocked' }}>已拉黑</option>
+        <option value="all" {{ 'selected' if show == 'all' }}>全部</option>
+      </select>
+    </label>
+    <label class="filter-field">任务预算
+      <select name="budget" onchange="this.form.submit()">
+        <option value="within" {{ 'selected' if budget == 'within' }}>预算内与待核价</option>
+        <option value="outside" {{ 'selected' if budget == 'outside' }}>已核实超出预算</option>
+        <option value="all" {{ 'selected' if budget == 'all' }}>全部预算范围</option>
+      </select>
+    </label>
+    <label class="filter-field">价格状态
+      <select name="price_state" onchange="this.form.submit()">
+        <option value="all" {{ 'selected' if price_state == 'all' }}>全部价格状态</option>
+        <option value="exact" {{ 'selected' if price_state == 'exact' }}>至少一项规格已核价</option>
+        <option value="pending" {{ 'selected' if price_state == 'pending' }}>各规格均待核价</option>
+      </select>
+    </label>
+    <label class="filter-field">发布时间
+      <select name="published_within" onchange="this.form.submit()">
+        <option value="">不限发布时间</option>
+        {% for minutes, label in [(10, '最近10分钟'), (30, '最近30分钟'), (60, '最近1小时'), (1440, '最近1天'), (4320, '最近3天')] %}
+        <option value="{{ minutes }}" {{ 'selected' if published_within == minutes }}>{{ label }}</option>
+        {% endfor %}
+        {% if published_within and published_within not in (10, 30, 60, 1440, 4320) %}<option value="{{ published_within }}" selected>最近 {{ published_within }} 分钟</option>{% endif %}
+      </select>
+    </label>
+    <label class="filter-field">排序方式
+      <select name="sort" onchange="this.form.submit()">
+        <option value="satisfaction" {{ 'selected' if sort == 'satisfaction' }}>按满足程度</option>
+        <option value="price_asc" {{ 'selected' if sort == 'price_asc' }}>价格升序</option>
+        <option value="price_desc" {{ 'selected' if sort == 'price_desc' }}>价格降序</option>
+        <option value="newest" {{ 'selected' if sort == 'newest' }}>最新发现</option>
+        <option value="published" {{ 'selected' if sort == 'published' }}>最新发布</option>
+      </select>
+    </label>
+    <noscript><button class="btn btn-primary">应用筛选</button></noscript>
+  </form>
+</section>
+
+{% if poll_active %}
 <div id="list-poller" hx-get="{{ partial_url }}" hx-trigger="every 10s" hx-target="#listings-grid" hx-swap="outerHTML"></div>
 {% endif %}
-<a id="new-list-results" href="{{ return_to }}" hidden class="btn btn-outline-blue mb-3">有新结果，点击更新</a>
-<div class="flex items-center gap-4 mb-3">
-  <label class="flex items-center gap-2"><input type="checkbox" id="listings-select-all" onchange="document.querySelectorAll('.row-check').forEach(c => c.checked = this.checked)"> 全选</label>
-  <button type="button" class="btn btn-danger" onclick="batchDeleteListings()">批量删除</button>
+<div class="list-toolbar">
+  <div class="list-selection" {% if not listings %}hidden{% endif %}>
+    <label class="list-enhanced"><input type="checkbox" id="listings-select-all"> 全选</label>
+    <form id="listing-bulk-form" data-action-form method="post" action="/listings/delete-batch?return_to={{ return_to|urlencode }}" onsubmit="return confirm('确认删除选中的商品？')">
+      <button id="bulk-delete" class="btn btn-sm btn-outline-red">删除所选</button>
+    </form>
+    <span id="selection-count" class="selection-count list-enhanced" aria-live="polite">选择商品后可批量操作</span>
+  </div>
+  <span id="visible-count" class="result-summary" aria-live="polite">当前显示 {{ listings|length }} 件</span>
 </div>
+<a id="new-list-results" href="{{ return_to }}" hidden class="btn btn-outline">刷新命中列表</a>
 {% include "listings_grid.html" %}
-{% if more %}
 {% include 'listings_more_button.html' %}
-{% endif %}
-<script>
-function batchDeleteListings() {
-  var ids = [];
-  document.querySelectorAll('.row-check:checked').forEach(function (c) { ids.push(c.value); });
-  if (!ids.length) { alert('请先勾选要删除的商品'); return; }
-  if (!confirm('确认删除选中的商品？')) return;
-  var fd = new FormData();
-  ids.forEach(function (id) { fd.append('ids', id); });
-  fetch('/listings/delete-batch?return_to=' + encodeURIComponent(location.pathname + location.search), { method: 'POST', body: fd }).then(function (response) {
-    if (!response.ok) throw new Error('删除失败，请重试');
-    location.reload();
-  }).catch(function(error) { alert(error.message); });
-}
-</script>
 {% endblock %}

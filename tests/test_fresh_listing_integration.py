@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from goodprice.crawler.base import ListingData
@@ -65,7 +66,46 @@ def test_ten_minute_filter_uses_publication_time_and_keeps_return_context(sessio
     assert rows[0]["published_at"] and rows[0]["first_seen_at"]
     html = client.get("/listings?show=all&sort=published&published_within=10").text
     assert "published_within%3D10" in html
-    assert "发布时间未知" not in html
+    from bs4 import BeautifulSoup
+    cards = BeautifulSoup(html, "html.parser").select("[data-listing-id]")
+    assert len(cards) == 1
+    assert "发布时间未知" not in cards[0].get_text()
+
+
+def test_three_day_filter_keeps_known_recent_items_and_return_context(session_factory, base_settings):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with session_factory() as session:
+        for key, published_at in {
+            "two-days": now - timedelta(days=2),
+            "four-days": now - timedelta(days=4),
+            "unknown": None,
+        }.items():
+            session.add(Listing(platform="fixture", external_id=key, title=key, price=100,
+                published_at=published_at, url="https://example.invalid"))
+        session.commit()
+    client = TestClient(build_app(base_settings, session_factory, with_scheduler=False))
+    context = "?show=all&sort=published&published_within=4320"
+    assert [row["external_id"] for row in client.get("/api/listings" + context).json()] == ["two-days"]
+    html = client.get("/listings" + context).text
+    assert 'value="4320" selected' in html and "published_within%3D4320" in html
+
+
+@pytest.mark.parametrize("incomplete", [{"truncated": True}, {"window_minutes": 4320}])
+def test_partial_search_does_not_mark_previous_hits_unseen(session_factory, base_settings, incomplete):
+    task = TaskService(session_factory).create_task({"keyword": "fixture"})
+    pipeline = Pipeline(session_factory, SettingsService(session_factory, base_settings))
+    with session_factory() as session:
+        saved_task = session.get(type(task), task.id)
+        old = Listing(platform="xianyu", external_id="old", task_id=task.id,
+                      title="old", price=100, url="https://example.invalid", status="active", missed_count=2)
+        session.add(old)
+        run = TaskRun(task_id=task.id, task_version=task.version, kind="crawl")
+        session.add(run)
+        session.flush()
+        pipeline._search(session, run, saved_task, {"items": [], "search_info": incomplete}, base_settings)
+        assert (old.status, old.missed_count) == ("active", 2)
+        pipeline._search(session, run, saved_task, {"items": [], "search_info": {}}, base_settings)
+        assert (old.status, old.missed_count) == ("unseen", 3)
 
 
 def test_newly_discovered_candidate_gets_detail_before_carried_backlog(session_factory, base_settings):

@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 CHINA_TIME = timezone(timedelta(hours=8))
+THREE_DAYS_MINUTES = 3 * 24 * 60
 RELATIVE_UNITS = {"秒": 1, "分钟": 60, "小时": 3600, "天": 86400}
 
 

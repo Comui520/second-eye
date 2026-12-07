@@ -1,0 +1,110 @@
+.notification-board { --notification-padding: clamp(12px, 2vw, 22px); }
+.notification-toolbar,
+.notification-selection,
+.notification-selection label {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+}
+.notification-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 9px var(--notification-padding);
+  border-bottom: 1px solid var(--line);
+}
+.notification-selection { flex-wrap: wrap; }
+.notification-selection label {
+  min-height: 38px;
+  gap: 8px;
+  font-size: .83rem;
+  cursor: pointer;
+}
+.notification-total, #notification-selection-count {
+  color: var(--muted);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.notification-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(9.5rem, .3fr) minmax(9.75rem, .3fr);
+  grid-template-areas: "check message state actions";
+  gap: 12px;
+  align-items: start;
+  padding: 15px var(--notification-padding);
+}
+.notification-row + .notification-row { border-top: 1px solid var(--line); }
+.notification-row:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.notification-row:has(.notification-check:checked) { background: var(--canvas); }
+.notification-check-target {
+  grid-area: check;
+  display: grid;
+  min-height: 36px;
+  place-items: center;
+  cursor: pointer;
+}
+.notification-check:disabled { cursor: not-allowed; }
+.notification-check-target:has(:disabled) { cursor: not-allowed; }
+
+.notification-message { grid-area: message; min-width: 0; }
+.notification-title { font-size: .95rem; font-weight: 660; line-height: 1.45; }
+.notification-title a { text-decoration: underline; text-decoration-color: var(--control-line); text-underline-offset: 3px; }
+.notification-title a:hover { text-decoration-color: currentColor; }
+.notification-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+.notification-content {
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: .85rem;
+  white-space: pre-line;
+}
+
+.notification-state { grid-area: state; min-width: 0; }
+.notification-status {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: .78rem;
+  font-weight: 620;
+}
+.notification-state p, .notification-ack {
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.5;
+}
+.notification-state p { margin-top: 6px; }
+.notification-ack { display: flex; min-height: 32px; align-items: center; gap: 7px; cursor: pointer; }
+.notification-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (max-width: 680px) {
+  .notification-row {
+    grid-template-columns: 32px minmax(0, 1fr);
+    grid-template-areas: "check message" ". state" ". actions";
+    gap: 9px;
+  }
+  .notification-actions { justify-content: flex-start; }
+  .notification-actions .btn { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .notification-row { transition: background-color var(--motion-fast); }
+}
+
+@media (scripting: none) {
+  .notification-selection, .notification-check-target { display: none; }
+}

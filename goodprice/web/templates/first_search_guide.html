@@ -1,0 +1,31 @@
+{% set steps = [
+  ('account', '扫码登录', '在新打开的闲鱼窗口扫码，等设置页显示登录验证通过。'),
+  ('task', '新建监控', '填写想找的商品，例如「索尼 A7M4」。预算和购买要求可稍后补充。'),
+  ('run', '执行一次', '打开任务，点击「立即执行」。登录失效或搜索出错会显示处理办法。'),
+  ('results', '查看命中', '打开命中列表查看商品和报价。搜索成功但没有商品时，试试更常用的关键词。')
+] %}
+<section id="first-run" class="surface first-guide" aria-labelledby="first-run-title">
+  <header class="guide-header">
+    <div>
+      <h2 id="first-run-title">第一次搜索</h2>
+      <p>先用一个关键词跑通搜索。模型分析和消息提醒可以后续配置。</p>
+    </div>
+    <form method="post" action="/guide/dismiss">
+      <button type="submit" class="btn btn-outline btn-sm">收起教学</button>
+    </form>
+  </header>
+  <ol class="guide-steps">
+    {% for key, title, description in steps %}
+    <li data-guide-step="{{ key }}"{% if guide.step == key %} aria-current="step"{% endif %}>
+      <span class="guide-step-number" aria-hidden="true">{{ loop.index }}</span>
+      <div>
+        <h3>{{ title }}{% if guide.step == key %}<span class="guide-current">当前步骤</span>{% endif %}</h3>
+        <p>{{ description }}</p>
+        {% if guide.step == key %}
+        <a href="{{ guide.url }}" class="btn btn-primary btn-sm">{{ guide.action }} <span aria-hidden="true">→</span></a>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>

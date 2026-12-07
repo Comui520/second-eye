@@ -1,3 +1,4 @@
 <div id="listings-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
 {% include "listings_cards.html" %}
 </div>
+{% if more_oob %}{% include 'listings_more_button.html' %}{% endif %}

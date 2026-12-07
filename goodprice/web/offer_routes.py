@@ -43,11 +43,13 @@ async def confirm_quote(request: Request, offer_id: int):
         now = datetime.now(timezone.utc)
         row_id = OfferService(factory).confirm_quote(offer_id, QuoteInput(
             key, parse_money_cents(form.amount), now, now + timedelta(days=form.valid_days), form.fingerprint))
+    except LookupError as exc:
+        raise HTTPException(404, "该规格已不存在，请刷新商品详情") from exc
     except (ValidationError, ValueError, TypeError) as exc:
-        raise HTTPException(422, "报价无效或价格证据已变化，请刷新后确认") from exc
+        raise HTTPException(422, "报价未保存。请核对金额和有效天数，重新分析以更新价格证据后再试") from exc
     if json_request:
         return {"id": row_id}
-    return RedirectResponse(f"/listings/{listing_id}?" + urlencode({"return_to": safe_return_to(request.query_params.get("return_to"))}), status_code=303)
+    return _offer_redirect(request, listing_id, "人工报价已保存")
 
 
 @router.post("/quotes/{quote_id}/revoke")
@@ -60,7 +62,15 @@ async def revoke_quote(request: Request, quote_id: int):
         if quote is None:
             raise HTTPException(404, "报价不存在")
         listing_id = session.get(ListingOffer, quote.offer_id).listing_id
-    OfferService(factory).revoke_quote(quote_id)
+    try:
+        OfferService(factory).revoke_quote(quote_id)
+    except LookupError as exc:
+        raise HTTPException(404, "报价已不存在，请刷新商品详情") from exc
     if "application/json" in request.headers.get("content-type", ""):
         return {"revoked": True}
-    return RedirectResponse(f"/listings/{listing_id}?" + urlencode({"return_to": safe_return_to(request.query_params.get("return_to"))}), status_code=303)
+    return _offer_redirect(request, listing_id, "人工报价已撤销")
+
+
+def _offer_redirect(request, listing_id, message):
+    query = urlencode({"return_to": safe_return_to(request.query_params.get("return_to")), "toast": message})
+    return RedirectResponse(f"/listings/{listing_id}?{query}#offer-heading", status_code=303)

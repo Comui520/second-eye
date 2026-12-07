@@ -10,6 +10,21 @@ from goodprice.media.types import MediaEvidence, MediaSelection
 from goodprice.offers.types import OfferCandidate
 
 
+@pytest.mark.parametrize("score, expected", [(8.5, 8), (7.0, 7), (0.5, 0), (10, 10)])
+def test_supported_numeric_scores_are_conservatively_normalized(score, expected):
+    result = validate_evidence_references({"condition_score": score,
+        "observations": [{"text": "有证据的品相观察", "evidence_ids": ["real"]}]}, {"real"})
+    assert result["condition_score"] == expected
+    assert type(result["condition_score"]) is int
+
+
+@pytest.mark.parametrize("score", [True, "8", float("nan"), float("inf"), -0.5, 10.5])
+def test_invalid_visual_scores_are_not_normalized_into_valid_recommendations(score):
+    with pytest.raises(ValueError):
+        validate_evidence_references({"condition_score": score,
+            "observations": [{"text": "fixture", "evidence_ids": ["real"]}]}, {"real"})
+
+
 @pytest.mark.parametrize("api_format", ["chat_completions", "responses"])
 def test_data_urls_and_evidence_ids_in_both_api_formats(tmp_path, api_format):
     from test_media_processing import image_bytes

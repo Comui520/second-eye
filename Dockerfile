@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim AS app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -44,3 +44,22 @@ EXPOSE 8000 6080
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["python", "-m", "goodprice"]
+
+# Build this target locally for the noVNC login and verification session.
+FROM app AS chrome-verification
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+        amd64|arm64) ;; \
+        *) echo "Google Chrome Stable packages are unavailable for Debian $arch. Using bundled Chromium." >&2; exit 0 ;; \
+    esac; \
+    install -d -m 0755 /etc/apt/keyrings; \
+    python -c 'from pathlib import Path; from urllib.request import urlopen; Path("/etc/apt/keyrings/google-chrome.asc").write_bytes(urlopen("https://dl.google.com/linux/linux_signing_key.pub", timeout=30).read())'; \
+    printf 'Types: deb\nURIs: https://dl.google.com/linux/chrome/deb/\nSuites: stable\nComponents: main\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/google-chrome.asc EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796\n' "$arch" > /etc/apt/sources.list.d/second-eye-chrome.sources; \
+    touch /etc/default/google-chrome; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends google-chrome-stable; \
+    rm -rf /var/lib/apt/lists/*
+
+# Keep the default build and published image on bundled Chromium.
+FROM app AS runtime

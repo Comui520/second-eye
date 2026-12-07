@@ -1,24 +1,68 @@
 {% extends "base.html" %}
-{% block title %}仪表盘 - 闲鱼盯价助手{% endblock %}
+{% block title %}监控概览 - 闲鱼盯价助手{% endblock %}
+{% block page_description %}<p class="page-description">查看任务、最近收录的商品和通知记录。</p>{% endblock %}
+{% block page_actions %}
+  {% if stats.tasks and not guide %}<a href="/tasks#new-task" class="btn btn-primary"><span aria-hidden="true">+</span> 新建监控</a>{% endif %}
+{% endblock %}
 {% block content %}
-<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-  <div class="bg-white rounded shadow p-4"><div class="text-2xl font-bold">{{ stats.tasks }}</div><div class="text-gray-500">监控任务</div></div>
-  <div class="bg-white rounded shadow p-4"><div class="text-2xl font-bold">{{ stats.enabled_tasks }}</div><div class="text-gray-500">启用中</div></div>
-  <div class="bg-white rounded shadow p-4"><div class="text-2xl font-bold">{{ stats.listings }}</div><div class="text-gray-500">收录商品</div></div>
-  <div class="bg-white rounded shadow p-4"><div class="text-2xl font-bold">{{ stats.notified }}</div><div class="text-gray-500">已通知</div></div>
-</div>
-<h2 class="text-lg font-semibold mb-3">最近收录</h2>
-<div class="bg-white rounded shadow divide-y">
-  {% for item in recent %}
-  <div class="p-3 flex items-center gap-3">
-    {% if item.image_urls %}<img src="{{ item.image_urls[0] }}" class="w-14 h-14 object-cover rounded">{% endif %}
-    <div class="flex-1 min-w-0 break-words">
-      <a href="{{ item.url }}" target="_blank" class="font-medium hover:text-blue-600">{{ item.title }}</a>
-      <div class="text-sm text-gray-500">{{ item.price }} 元 · 品相分 {{ item.condition_score if item.condition_score is not none else '未评估' }}</div>
+{% if guide %}{% include "first_search_guide.html" %}{% endif %}
+
+<dl class="overview-stats" aria-label="工作台统计">
+  <div><dt><a href="/tasks">监控任务</a></dt><dd>{{ stats.tasks }}</dd></div>
+  <div><dt>已启用任务</dt><dd>{{ stats.enabled_tasks }}</dd></div>
+  <div><dt><a href="/listings?show=all&amp;budget=all">收录商品</a></dt><dd>{{ stats.listings }}</dd></div>
+  <div><dt><a href="/notifications">通知记录</a></dt><dd>{{ stats.notifications }}</dd></div>
+</dl>
+
+{% if stats.tasks or recent %}
+<div class="dashboard-grid">
+  <section class="surface recent-panel" aria-labelledby="recent-title">
+    <header class="section-heading">
+      <h2 id="recent-title">最近收录</h2>
+      {% if recent %}<a href="/listings?show=all&amp;budget=all&amp;sort=newest" class="text-link">查看全部 <span aria-hidden="true">→</span></a>{% endif %}
+    </header>
+    {% if recent %}
+    <ul class="recent-list">
+      {% for item in recent %}
+      <li>
+        <a href="/listings/{{ item.id }}?return_to={{ '/listings?show=all&budget=all&sort=newest'|urlencode }}" class="recent-row">
+          <span class="image-frame recent-photo">
+            <span class="image-placeholder" aria-hidden="true"></span>
+            {% if item.image_urls %}<img src="{{ item.image_urls[0] }}" alt="" width="52" height="52" loading="lazy" data-image-fallback>{% endif %}
+          </span>
+          <span class="recent-item">
+            <strong>{{ item.title }}</strong>
+            <span class="recent-meta">发现于 {{ item.first_seen_at.strftime('%m-%d %H:%M') }}{% if item.status == 'gone' %} · 已下架{% elif item.status == 'unseen' %} · 多轮未见{% endif %}{% if item.blocked %} · 已拉黑{% endif %}</span>
+          </span>
+          <span class="recent-price">
+            {% if item.effective_price_cents is not none %}
+            <small>目标规格{{ '人工报价' if item.effective_price_source == 'manual' else '核实价' }}</small>
+            <strong>¥{{ '{:,.2f}'.format(item.effective_price_cents / 100) }}{% if item.exact_offer_count > 1 %} 起{% endif %}</strong>
+            {% else %}
+            <small>搜索标价</small><strong>{{ item.price_label or ('¥' ~ item.price|money) }}</strong>
+            {% endif %}
+          </span>
+          <span class="recent-arrow" aria-hidden="true">›</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="dashboard-no-hits">
+      <h3>还没有收录商品</h3>
+      <p>到监控任务查看首轮搜索是否完成。如果某个任务没有命中，先看它的运行记录。</p>
+      <a href="/tasks" class="btn btn-outline">查看监控任务 <span aria-hidden="true">→</span></a>
     </div>
-  </div>
-  {% else %}
-  <div class="p-4 text-gray-500">暂无数据，先去「监控任务」添加一个任务吧。</div>
-  {% endfor %}
+    {% endif %}
+  </section>
+  <section class="surface dashboard-shortcuts" aria-labelledby="shortcuts-title">
+    <header class="section-heading"><h2 id="shortcuts-title">常用操作</h2></header>
+    <ul>
+      <li><a href="/tasks"><span><strong>查看任务运行记录</strong><small>确认搜索进度或失败原因</small></span><span aria-hidden="true">→</span></a></li>
+      <li><a href="/settings#account"><span><strong>管理闲鱼账号</strong><small>登录或更新已过期的会话</small></span><span aria-hidden="true">→</span></a></li>
+      <li><a href="/settings#notifications"><span><strong>设置消息提醒</strong><small>选择商品命中后的通知渠道</small></span><span aria-hidden="true">→</span></a></li>
+    </ul>
+  </section>
 </div>
+{% endif %}
 {% endblock %}

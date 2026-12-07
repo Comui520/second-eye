@@ -7,6 +7,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy
 root = Path(SPECPATH).parent.parent
 browser_root = Path(os.environ["SECOND_EYE_BROWSER_ROOT"]).resolve()
 media_root = os.environ.get("SECOND_EYE_MEDIA_TOOLS_ROOT")
+if not media_root:
+    raise RuntimeError("Media tools are required; use scripts/build-windows.ps1 to prepare the pinned bundle")
 browser_folders = sorted(browser_root.glob("chromium-*"))
 if not browser_folders or not all(folder.is_dir() for folder in browser_folders):
     raise RuntimeError("BrowserRoot must contain the installed Playwright chromium-* directory")

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -45,6 +45,18 @@ jobs:
 
       - name: Install test browser
         run: uv run --locked playwright install --with-deps chromium
+
+      - name: Cache verified media downloads
+        uses: actions/cache@v4
+        with:
+          path: build/media-downloads
+          key: media-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('goodprice/media/tool_sources.json') }}
+
+      - name: Prepare native FFmpeg and ffprobe
+        shell: bash
+        run: |
+          uv run --locked python -m goodprice.media.tools --destination "$PWD/build/media-tools" --cache "$PWD/build/media-downloads"
+          uv run --locked python -c "from pathlib import Path; print(Path('build/media-tools/bin').resolve())" >> "$GITHUB_PATH"
 
       - name: Check whitespace errors
         run: git diff --check

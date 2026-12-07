@@ -8,9 +8,15 @@ from http.cookies import SimpleCookie
 
 import httpx
 
-from goodprice.crawler.base import CrawlerAuthError, CrawlerResponseError, CrawlerVerificationError
+from goodprice.crawler.base import (
+    CrawlerAuthError,
+    CrawlerLoginRequiredError,
+    CrawlerNetworkError,
+    CrawlerResponseError,
+    CrawlerVerificationError,
+)
 from goodprice.crawler.constants import GOOFISH_ORIGIN, USER_AGENT
-from goodprice.crawler.parser import parse_search_response
+from goodprice.crawler.parser import parse_search_page
 
 SEARCH_API = "mtop.taobao.idlemtopsearch.pc.search"
 SEARCH_ENDPOINT = f"https://h5api.m.goofish.com/h5/{SEARCH_API}/1.0/"
@@ -110,7 +116,7 @@ class MtopSearchClient:
                 "Cookie": self.cookie,
             })
         except httpx.HTTPError:
-            raise RuntimeError("闲鱼搜索网络请求失败，请稍后重试") from None
+            raise CrawlerNetworkError("闲鱼搜索网络请求失败，请稍后重试") from None
         self._absorb_cookies(response)
         if response.status_code == 401:
             raise CrawlerAuthError("闲鱼要求重新登录")
@@ -124,7 +130,7 @@ class MtopSearchClient:
         if 300 <= response.status_code < 400:
             raise RuntimeError("闲鱼搜索请求被重定向，本轮已停止")
         if response.status_code >= 400:
-            raise RuntimeError("闲鱼搜索服务暂时不可用")
+            raise CrawlerNetworkError("闲鱼搜索服务暂时不可用")
         try:
             return response.json()
         except ValueError:
@@ -144,10 +150,10 @@ class MtopSearchClient:
                                  "pages": 0, "published_count": 0}
         cookies = parse_cookie(self.cookie)
         if not any(cookies.get(name) for name in LOGIN_COOKIES):
-            raise CrawlerAuthError("尚未配置闲鱼登录凭据，请先登录")
+            raise CrawlerLoginRequiredError("尚未配置闲鱼登录凭据，请先登录")
         if not max_items:
             return []
-        items, renewed, has_next = {}, False, False
+        items, renewed, incomplete = {}, False, False
         with httpx.Client(proxy=self.proxy or None, timeout=20, transport=self.transport,
                           trust_env=False, follow_redirects=False) as client:
             for page_number in range(1, self.search_pages + 1):
@@ -164,18 +170,13 @@ class MtopSearchClient:
                     renewed = True
                     payload = self._request(client, body)
                 check_search_response(payload)
-                rows = parse_search_response(payload, datetime.fromtimestamp(self.clock(), timezone.utc))
-                raw_rows = payload["data"]["resultList"]
-                info = payload["data"].get("resultInfo") or {}
-                has_next = info.get("hasNextPage") if isinstance(info, dict) else None
-                if has_next is None:
-                    has_next = len(raw_rows) >= 30
-                has_next = has_next is True or str(has_next).lower() == "true"
-                for row in rows:
+                page = parse_search_page(payload, datetime.fromtimestamp(self.clock(), timezone.utc))
+                incomplete |= page.incomplete
+                for row in page.items:
                     items.setdefault(row.external_id, row)
                 self.last_search_info["pages"] = page_number
-                self.last_search_info["truncated"] = len(items) > max_items or has_next
-                if len(items) >= max_items or not has_next or not raw_rows:
+                self.last_search_info["truncated"] = len(items) > max_items or page.has_next or incomplete
+                if len(items) >= max_items or not page.has_next or not page.raw_count:
                     break
         rows = list(items.values())[:max_items]
         self.last_search_info["published_count"] = sum(row.published_at is not None for row in rows)

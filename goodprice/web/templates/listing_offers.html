@@ -1,0 +1,54 @@
+<section class="surface detail-panel" aria-labelledby="offer-heading">
+  <h2 id="offer-heading">规格与价格</h2>
+  {% set sku_prices = offers|selectattr('sku_listing', 'defined')|list %}
+  {% if sku_prices %}
+  <table class="detail-table sku-table" aria-label="规格标价">
+    <caption>{{ sku_prices|length }} 项规格标价</caption>
+    <thead><tr><th scope="col">规格</th><th scope="col">闲鱼标价</th><th scope="col">采集时状态</th></tr></thead>
+    <tbody>
+      {% for offer in sku_prices %}
+      <tr>
+        <th scope="row">{{ offer.name }}</th>
+        <td>{% if offer.sku_listing.amount_cents is not none %}¥{{ '{:,.2f}'.format(offer.sku_listing.amount_cents / 100) }}{% else %}未提供{% endif %}</td>
+        <td>{{ {'available': '可选', 'unavailable': '暂不可选'}.get(offer.availability, '待核验') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="detail-muted">采集于 {{ sku_prices|map(attribute='sku_listing.observed_at')|max|publication_time }}（北京时间）。实际成交金额以闲鱼结算页为准。</p>
+  {% elif listing.variants %}
+  <p class="detail-muted">以下为页面参考标价，购买前可在闲鱼核对相应规格。</p>
+  <ul class="detail-variants">{% for v in listing.variants %}<li><span>{{ v.name }}</span><strong>¥{{ v.price|money }}</strong></li>{% endfor %}</ul>
+  {% else %}
+  <p class="detail-muted">暂未收录单独的规格标价。可查看核价依据，或重新分析以更新商品详情。</p>
+  {% endif %}
+
+  {% if offers %}
+  <details class="offer-disclosure disclosure" {% if request.query_params.get('toast', '').startswith('人工报价') or not sku_prices and not listing.variants %}open{% endif %}>
+    <summary>核价依据与人工报价</summary>
+    <div class="offer-records">
+      {% for offer in offers %}
+      <article class="offer-record">
+        <h3>{{ offer.name or '默认规格' }}</h3>
+        <p>{{ offer.reason }}{% if offer.availability == 'unavailable' %} · 暂不可选{% endif %}</p>
+        {% if offer.effective_price_cents is not none %}
+        <p>当前{{ '人工报价' if offer.source == 'manual' else '页面核实价' }} <strong>¥{{ '{:,.2f}'.format(offer.effective_price_cents / 100) }}</strong></p>
+        {% elif offer.price_state == 'inquiry' %}<p class="detail-muted">请与卖家确认这个规格的实际价格。</p>{% endif %}
+        {% if offer.can_confirm_quote %}
+        <form data-action-form method="post" action="/offers/{{ offer.id }}/quotes?return_to={{ context_query }}" class="quote-form">
+          <input type="hidden" name="fingerprint" value="{{ offer.fingerprint }}">
+          <label>询价金额（元）<input name="amount" required inputmode="decimal" type="number" min="0.01" max="10000000000" step="0.01" class="border px-2"></label>
+          <label>有效天数 <input name="valid_days" required type="number" value="7" min="1" max="30" class="border px-2"></label>
+          <button class="btn btn-primary">确认报价</button>
+        </form>
+        {% elif offer.availability != 'unavailable' %}<p class="detail-muted">重新分析后可为已核验且仍有效的规格补录报价。</p>{% endif %}
+        {% if offer.quote_id %}
+        <p class="detail-muted">已记录 ¥{{ '{:,.2f}'.format(offer.quote_amount_cents / 100) }}，{{ offer.quote_expires_at|publication_time }} 到期（北京时间）。证据变化后可能提前失效。</p>
+        <form data-action-form method="post" action="/quotes/{{ offer.quote_id }}/revoke?return_to={{ context_query }}"><button class="btn btn-sm btn-outline">撤销人工报价</button></form>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</section>

@@ -2,12 +2,18 @@ import hashlib
 import shutil
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
 from goodprice.config import Settings
 from goodprice.media.budget import MediaBudget
 from goodprice.models import Listing, MediaAsset
+from goodprice.web.settings_sections import (
+    checked,
+    render_section_error,
+    saved_settings,
+    settings_error_message,
+)
 
 router = APIRouter()
 MEDIA_FIELDS = {name for name in Settings.model_fields if name.startswith("media_")} | {"video_analysis_enabled"}
@@ -29,17 +35,42 @@ def media_budget(settings):
                        settings.media_retention_days * 86400)
 
 
-def capabilities(settings):
-    return {"ffmpeg_available": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+def capabilities(settings, tools_service=None):
+    status = tools_service.status() if tools_service else {"phase": "idle", "message": "", "downloaded_bytes": 0, "total_bytes": 0}
+    available = bool(shutil.which("ffmpeg") and shutil.which("ffprobe")) and status["phase"] in {"idle", "ready"}
+    return {"ffmpeg_available": available,
             "video_enabled": settings.video_analysis_enabled,
             "total_limit": settings.media_total_limit, "model_limit": settings.media_model_limit,
             "image_quota": settings.media_image_quota, "frame_quota": settings.media_frame_quota,
-            "request_max_mib": settings.media_request_max_mib}
+            "request_max_mib": settings.media_request_max_mib,
+            "tools": status}
 
 
 @router.get("/api/media/capabilities")
 def media_capabilities(request: Request):
-    return capabilities(request.app.state.settings_service.get())
+    return capabilities(request.app.state.settings_service.get(), request.app.state.media_tools)
+
+
+@router.get("/api/media/tools")
+def media_tool_status(request: Request):
+    return request.app.state.media_tools.status()
+
+
+@router.get("/settings/media-tools/status")
+def media_tool_status_fragment(request: Request):
+    from goodprice.web.routes import templates
+
+    settings = request.app.state.settings_service.get()
+    return templates.TemplateResponse(request, "media_tools_status.html",
+        {"media_capabilities": capabilities(settings, request.app.state.media_tools)})
+
+
+@router.post("/settings/media-tools/install")
+def install_media_tools(request: Request):
+    request.app.state.media_tools.start(force=True)
+    if request.headers.get("HX-Request") == "true":
+        return media_tool_status_fragment(request)
+    return saved_settings("media", "请查看视频工具的当前状态")
 
 
 class PinnedFileResponse(FileResponse):
@@ -56,8 +87,8 @@ class PinnedFileResponse(FileResponse):
 
 def _pinned_response(budget, path):
     with budget.state.lock:
-        path = budget.checked(path)
-        if not path.is_file() or path.suffix != ".jpg":
+        path = budget.preview_path(path)
+        if not path.is_file():
             raise ValueError()
         pin = budget.pin([path])
         pin.__enter__()
@@ -75,9 +106,7 @@ def media_file(asset_id: int, request: Request):
         if asset.relative_path:
             try:
                 with budget.state.lock:
-                    path = budget.checked(budget.root / asset.relative_path)
-                    if path.suffix != ".jpg" or (path.exists() and not path.is_file()):
-                        raise ValueError()
+                    path = budget.preview_path(budget.root / asset.relative_path)
                     if path.is_file():
                         return _pinned_response(budget, path)
                     # Eviction removes cache files without clearing database
@@ -139,23 +168,37 @@ def legacy_listing_image(listing_id: int, index: int, request: Request):
 @router.post("/settings/media")
 async def save_media(request: Request):
     form = await request.form()
-    if set(form) - MEDIA_FIELDS - {"confirm_cost", "media_form"}:
-        raise HTTPException(422, "媒体分类含不可修改的字段")
     values = {k: str(v) for k, v in form.items() if k in MEDIA_FIELDS}
     if "media_form" in form:
-        values["video_analysis_enabled"] = "1" if "video_analysis_enabled" in form else "0"
+        values["video_analysis_enabled"] = checked(form.get("video_analysis_enabled"))
+        values["media_tools_auto_download"] = checked(form.get("media_tools_auto_download"))
+
+    def invalid(message):
+        if "text/html" in request.headers.get("accept", ""):
+            return render_section_error(request, "media", message, form, values)
+        raise HTTPException(422, message)
+
+    if set(form) - MEDIA_FIELDS - {"confirm_cost", "media_form"}:
+        return invalid("表单包含媒体分类之外的字段。请刷新设置页后重试。")
     service = request.app.state.settings_service
     before = service.get()
     try:
         proposed = Settings(_env_file=None, **(before.model_dump() | values))
-        increases = any(getattr(proposed, k) > getattr(before, k) for k in MEDIA_FIELDS
-                        if k != "media_retention_days")
-        if increases and form.get("confirm_cost") != "1":
-            raise HTTPException(422, "增加媒体预算需确认费用、响应延迟、内存、存储与模型限制")
-        service.set_many(values)
-    except ValidationError:
-        raise HTTPException(422, "媒体设置无效：请检查范围、模型上限和缓存容量") from None
-    return RedirectResponse("/settings#media", status_code=303)
+    except ValidationError as exc:
+        return invalid(settings_error_message(exc))
+    increases = any(getattr(proposed, k) > getattr(before, k) for k in MEDIA_FIELDS
+                    if k not in {"media_retention_days", "media_tools_auto_download"})
+    if increases and form.get("confirm_cost") != "1":
+        return invalid("启用视频或提高媒体用量前，请确认费用、延迟、内存和存储开销，然后再次保存。")
+    try:
+        service.set_many({name: str(value) for name, value in values.items()})
+    except ValidationError as exc:
+        return invalid(settings_error_message(exc))
+    if proposed.media_tools_auto_download and not before.media_tools_auto_download:
+        request.app.state.media_tools.start()
+    elif before.media_tools_auto_download and not proposed.media_tools_auto_download:
+        request.app.state.media_tools.stop()
+    return saved_settings("media", "媒体设置已保存")
 
 
 def public_assets(request, listing_id):

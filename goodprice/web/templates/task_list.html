@@ -1,0 +1,26 @@
+<section id="saved-tasks" class="surface task-section" aria-labelledby="saved-tasks-heading" data-task-live{% if oob %} hx-swap-oob="true"{% endif %}{% if not tasks %} hidden{% endif %}>
+  <header class="task-section-heading"><h2 id="saved-tasks-heading">我的任务</h2><span>{{ tasks|length }} 个任务</span></header>
+  <ul class="task-list">
+    {% for task in tasks %}
+    <li class="task-row">
+      <div class="task-row-main">
+        <div class="task-row-title">
+          <a id="task-link-{{ task.id }}" href="/tasks/{{ task.id }}">{{ task.keyword }}</a>
+          {% include "task_state.html" %}
+        </div>
+        <p>{% if task.name and task.name != task.keyword %}{{ task.name }} · {% endif %}每 {{ task.interval_minutes }} 分钟搜索{% if task.min_price or task.max_price %} · {% if task.min_price %}最低 ¥{{ task.min_price|money }}{% endif %}{% if task.min_price and task.max_price %} / {% endif %}{% if task.max_price %}最高 ¥{{ task.max_price|money }}{% endif %}{% endif %}{% if task.last_run_at %} · 上次搜索 {{ task.last_run_at|publication_time }}{% endif %}</p>
+        {% if task.last_error and (not failure or not progress_task or progress_task.id != task.id) %}
+        <p class="task-error"><a href="/tasks/{{ task.id }}#progress-area">上次运行有步骤未完成</a></p>
+        {% endif %}
+      </div>
+      <div class="task-row-actions">
+        <a id="task-listings-{{ task.id }}" href="/listings?task_id={{ task.id }}" class="btn btn-sm btn-outline">查看命中</a>
+        <form method="post" action="/tasks/{{ task.id }}/run">
+          <input type="hidden" name="view" value="list">
+          <button id="task-run-{{ task.id }}" class="btn btn-sm btn-primary" {% if not task.enabled or task.id in running_ids or task.id in queued_ids %}disabled{% endif %}>{{ '加入队列' if verification_pending else '立即执行' }}</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>

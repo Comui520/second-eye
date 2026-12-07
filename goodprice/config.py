@@ -21,6 +21,7 @@ SECRET_FIELDS: frozenset[str] = frozenset(
         "gotify_token",
         "jev_api_key",
         "xianyu_cookie",
+        "proxy",
     }
 )
 
@@ -79,6 +80,7 @@ class Settings(BaseSettings):
     jev_backend: str = "adapter"
     jev_api_key: str = ""
     video_analysis_enabled: bool = False
+    media_tools_auto_download: bool = True
     media_image_count: int = Field(8, ge=1, le=32)
     media_video_count: int = Field(1, ge=1, le=3)
     media_frames_per_video: int = Field(6, ge=1, le=24)
@@ -105,6 +107,12 @@ class Settings(BaseSettings):
     execution_run_details: int = Field(30, ge=1, le=100)
     execution_run_http_attempts: int = Field(60, ge=1, le=200)
     execution_run_minutes: int = Field(15, ge=5, le=60)
+
+    @field_validator("llm_base_url", "llm_api_key", "llm_model", "llm_api_format",
+                     "vision_base_url", "vision_api_key", "vision_model", "vision_api_format")
+    @classmethod
+    def _trim_model_settings(cls, value: str) -> str:
+        return value.strip()
 
     @model_validator(mode="after")
     def _media_budgets(self):

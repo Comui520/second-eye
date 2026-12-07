@@ -25,6 +25,36 @@ def test_parse_price():
         parse_price("面议")
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("¥1.04万", 10400), ("1.2 万元", 12000), ("9136", 9136),
+    ("¥10,400.50", 10400.5), ("￥１．０４万", 10400),
+    ("1.2–1.6万元", 12000), ("1.2 万元起", 12000),
+])
+def test_parse_price_preserves_units_and_grouped_digits(text, expected):
+    assert parse_price(text) == expected
+
+
+def test_search_dom_price_unit_is_not_lost():
+    html = '''<div data-spm="searchFeedList"><a href="/item?id=wan">
+      <span class="main-title--x">相机</span>
+      <div class="price-wrap--x">
+        <span>¥</span><span>1</span>
+        <span>.2</span><span>万元</span>
+      </div>
+    </a></div>'''
+    assert parse_search_html(html)[0].price == 12000
+
+
+def test_search_dom_keeps_the_range_for_display():
+    html = '''<div data-spm="searchFeedList"><a href="/item?id=wan">
+      <span class="main-title--x">相机组合</span>
+      <div class="price-wrap--x"><span>¥1.2</span>–<span>1.6 万元</span></div>
+    </a></div>'''
+    item = parse_search_html(html)[0]
+    assert item.price == 12000
+    assert item.price_label == "¥12,000–¥16,000"
+
+
 def test_extract_id():
     assert extract_id("https://www.goofish.com/item?id=1001") == "1001"
     assert extract_id("https://www.goofish.com/item/abc123?x=1") == "abc123"
@@ -110,6 +140,15 @@ def test_parse_detail_html_price_range_as_variants():
     assert detail.variants == [
         {"name": "最低价", "price": 850.0},
         {"name": "最高价", "price": 1299.0},
+    ]
+
+
+def test_detail_reference_range_preserves_price_units():
+    detail = parse_detail_html(
+        '<div class="price--x windows--x">¥12,000元 – ¥1.6万元</div>')
+    assert detail.variants == [
+        {"name": "最低价", "price": 12000.0},
+        {"name": "最高价", "price": 16000.0},
     ]
 
 

@@ -1,76 +1,72 @@
+{% set page_names = {'dashboard': '监控概览', 'tasks': '监控任务', 'listings': '命中列表', 'notifications': '消息通知', 'settings': '设置'} %}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="闲鱼盯价助手，监控商品并核对价格、品相与规格。">
   <title>{% block title %}闲鱼盯价助手{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/workspace.css">
+  <link rel="stylesheet" href="/static/guide.css">
+  {% block styles %}{% endblock %}
   <script src="/static/htmx.min.js"></script>
   <script src="/static/navigation.js" defer></script>
-  <style>
-    .btn { display: inline-block; padding: 6px 12px; border-radius: 6px; font-size: 13px;
-      line-height: 1.5; cursor: pointer; user-select: none; text-decoration: none;
-      transition: background-color .15s, color .15s, border-color .15s, transform .05s; }
-    .btn:active { transform: translateY(1px); }
-    .btn-sm { padding: 3px 9px; font-size: 12px; border-radius: 5px; }
-    .btn-primary { background: #2563eb; border: 1px solid #2563eb; color: #fff; }
-    .btn-primary:hover { background: #1d4ed8; }
-    .btn-primary:active { background: #1e40af; }
-    .btn-danger { background: #dc2626; border: 1px solid #dc2626; color: #fff; }
-    .btn-danger:hover { background: #b91c1c; }
-    .btn-danger:active { background: #991b1b; }
-    .btn-green { background: #16a34a; border: 1px solid #16a34a; color: #fff; }
-    .btn-green:hover { background: #15803d; }
-    .btn-green:active { background: #166534; }
-    .btn-outline { background: #fff; border: 1px solid #d1d5db; color: #374151; }
-    .btn-outline:hover { background: #f3f4f6; }
-    .btn-outline:active { background: #e5e7eb; }
-    .btn-outline-blue { background: #fff; border: 1px solid #bfdbfe; color: #1d4ed8; }
-    .btn-outline-blue:hover { background: #eff6ff; }
-    .btn-outline-blue:active { background: #dbeafe; }
-    .btn-outline-red { background: #fff; border: 1px solid #fecaca; color: #dc2626; }
-    .btn-outline-red:hover { background: #fef2f2; }
-    .btn-outline-red:active { background: #fee2e2; }
-    .btn-outline-orange { background: #fff; border: 1px solid #fed7aa; color: #ea580c; }
-    .btn-outline-orange:hover { background: #fff7ed; }
-    .btn-outline-orange:active { background: #ffedd5; }
-  </style>
+  <script src="/static/ui.js" defer></script>
 </head>
-<body class="bg-gray-100 text-gray-900">
-  <nav class="bg-white shadow">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center gap-4">
-      <span class="font-bold text-lg">闲鱼盯价助手</span>
-      <a href="/" class="{{ 'text-blue-600 font-semibold' if active == 'dashboard' else 'text-gray-600' }}">仪表盘</a>
-      <a href="/tasks" class="{{ 'text-blue-600 font-semibold' if active == 'tasks' else 'text-gray-600' }}">监控任务</a>
-      <a href="/listings" class="{{ 'text-blue-600 font-semibold' if active == 'listings' else 'text-gray-600' }}">命中列表</a>
-      <a href="/notifications" class="{{ 'text-blue-600 font-semibold' if active == 'notifications' else 'text-gray-600' }}">消息通知</a>
-      <a href="/settings" class="{{ 'text-blue-600 font-semibold' if active == 'settings' else 'text-gray-600' }}">设置</a>
+<body data-page="{{ active }}">
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <a href="/" class="app-brand" aria-label="闲鱼盯价助手首页">
+        <img src="/static/favicon.svg" alt="" width="36" height="36">
+        <span><strong>second-eye</strong><small>闲鱼盯价助手</small></span>
+      </a>
+      <nav class="app-nav" aria-label="主导航">
+        {% for key, path, label, icon in [
+          ('dashboard', '/', '概览', 'M3.75 4.75h16.5v14.5H3.75z M3.75 9.75h16.5 M10.25 9.75v9.5'),
+          ('tasks', '/tasks', '监控任务', 'M5 6h14 M5 12h14 M5 18h14 M9 3.75v4.5m6 1.5v4.5m-6 1.5v4.5'),
+          ('listings', '/listings', '命中列表', 'M3.75 4.75h4.5v4.5h-4.5z M3.75 14.75h4.5v4.5h-4.5z M12 7h8.25 M12 17h8.25'),
+          ('notifications', '/notifications', '消息通知', 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'),
+          ('settings', '/settings', '设置', 'M12 14.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5z M10.25 3.75h3.5l.6 2.2 1.6.92 2.2-.6 1.75 3.02-1.61 1.62v1.86l1.61 1.62-1.75 3.02-2.2-.6-1.6.93-.6 2.21h-3.5l-.6-2.21-1.6-.93-2.2.6-1.75-3.02 1.61-1.62v-1.86L4.1 9.29l1.75-3.02 2.2.6 1.6-.92z')
+        ] %}
+        <a href="{{ path }}" class="nav-link{% if active == key %} is-active{% endif %}" {% if active == key %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ icon }}"/></svg>
+          <span>{{ label }}</span>
+        </a>
+        {% endfor %}
+      </nav>
+      <a href="/?guide=1#first-run" class="app-guide-link">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C9.25 4.5 6 4.5 3.5 5.25v13c2.5-.75 5.75-.75 8.5 1.25 2.75-2 6-2 8.5-1.25v-13C18 4.5 14.75 4.5 12 6.5Zm0 0v13"/></svg>
+        使用指南
+      </a>
     </div>
-  </nav>
-  <main class="max-w-6xl mx-auto px-4 py-6">
+  </header>
+  <div id="request-progress" aria-hidden="true"></div>
+  <main id="main-content" class="app-body" tabindex="-1">
+    {% if request.app.state.xianyu_verification_store %}
+    <div aria-live="polite" aria-atomic="true">
+      {% with verification_pending = xianyu_verification_pending(request) %}
+        {% include "xianyu_verification_banner.html" %}
+      {% endwith %}
+    </div>
+    {% endif %}
+    {% block page_heading %}
+    <header class="page-heading">
+      <div>
+        <h1>{% block page_title %}{{ page_names.get(active, '闲鱼盯价助手') }}{% endblock %}</h1>
+        {% block page_description %}
+        {% if active in ('tasks', 'settings', 'notifications') %}
+        <p class="page-description">{{ {'tasks': '设置搜索条件，查看每次运行的结果。', 'settings': '管理闲鱼账号、分析模型和提醒渠道。', 'notifications': '查看通知发送情况，处理发送失败的记录。'}[active] }}</p>
+        {% endif %}
+        {% endblock %}
+      </div>
+      {% block page_actions %}{% endblock %}
+    </header>
+    {% endblock %}
     {% block content %}{% endblock %}
   </main>
-  <div id="toast" class="hidden fixed top-4 right-4 bg-green-700 text-white rounded shadow px-4 py-3"></div>
-  <script>
-    document.querySelectorAll('[data-autosize]').forEach(function (el) {
-      var resize = function () {
-        el.style.height = 'auto';
-        el.style.height = el.scrollHeight + 'px';
-      };
-      el.addEventListener('input', resize);
-      resize();
-    });
-
-    (function () {
-      var params = new URLSearchParams(location.search);
-      var msg = params.get('toast');
-      if (msg) {
-        var el = document.getElementById('toast');
-        el.textContent = msg;
-        el.classList.remove('hidden');
-        setTimeout(function () { el.classList.add('hidden'); }, 2500);
-      }
-    })();
-  </script>
+  <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

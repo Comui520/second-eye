@@ -2,6 +2,8 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import OperationalError
+
 from goodprice.execution.types import RunToken, Stage, WorkItemDTO, freeze, thaw
 from goodprice.models import (
     AppSetting,
@@ -10,9 +12,11 @@ from goodprice.models import (
     TaskRun,
     WatchTask,
     WorkItem,
+    XianyuVerification,
 )
 
 _locks = {}
+_platform_locks = {}
 _locks_guard = threading.Lock()
 OPEN_WORK = ("pending", "running", "retry")
 OPEN_RUN = ("queued", "active", "waiting_capacity")
@@ -38,8 +42,73 @@ class ExecutionStore:
         self.global_limit, self.task_limit, self.active_limit = global_limit, task_limit, active_limit
         self.lease_seconds, self.run_minutes = lease_seconds, run_minutes
         self._last_task = {}
+        self._unwritten_verification = None
+        database = str(session_factory.kw["bind"].url)
         with _locks_guard:
-            self.lock = _locks.setdefault(str(session_factory.kw["bind"].url), threading.RLock())
+            self.lock = _locks.setdefault(database, threading.RLock())
+            self.platform_lock = _platform_locks.setdefault(database, threading.RLock())
+
+    def verification(self):
+        with self.factory() as session:
+            return self._verification_in(session)
+
+    def _verification_in(self, session):
+        pending = self._unwritten_verification
+        return XianyuVerification(**pending[0]) if pending else session.get(XianyuVerification, 1)
+
+    def pause_for_verification(self, now, stage, target, *, account_key=None,
+                               task_id=None, listing_id=None, item=None):
+        with self.platform_lock:
+            if self._unwritten_verification is None:
+                data = dict(id=1, token=uuid.uuid4().hex, started_at=naive(now), stage=stage,
+                            target=target, account_key=account_key, task_id=task_id, listing_id=listing_id)
+                self._unwritten_verification = (data, item)
+            return self.persist_verification()
+
+    def persist_verification(self):
+        if self._unwritten_verification is None:
+            return None
+        with self.platform_lock, self.lock:
+            pending = self._unwritten_verification
+            if pending is None:
+                return None
+            data, item = pending
+            try:
+                with self.factory() as session:
+                    incident = session.get(XianyuVerification, 1)
+                    if incident is None:
+                        incident = XianyuVerification(**data)
+                        session.add(incident)
+                    if item is not None:
+                        work = session.get(WorkItem, item.id)
+                        if work and work.state == "running" and work.lease_id == item.token.lease_id:
+                            work.state, work.lease_id, work.lease_until = "pending", None, None
+                            work.not_before, work.output = None, None
+                    session.commit()
+            except OperationalError:
+                # Stop new requests in memory while a temporary database lock prevents saving the pause.
+                return XianyuVerification(**data)
+            self._unwritten_verification = None
+            return incident
+
+    def resume_verification(self, token, now, *, apply=None, platform_interval=0):
+        if apply is None:
+            return False
+        self.persist_verification()
+        with self.platform_lock, self.lock, self.factory() as session:
+            if self._unwritten_verification is not None:
+                return False
+            incident = session.get(XianyuVerification, 1)
+            if incident is None or incident.token != token or not apply(session):
+                return False
+            elapsed = max(timedelta(), naive(now) - incident.started_at)
+            for run in session.query(TaskRun).filter(TaskRun.state.in_(OPEN_RUN), TaskRun.deadline_at > incident.started_at):
+                run.deadline_at += elapsed
+            if platform_interval:
+                self._postpone_gate(session, "platform", now.timestamp() + platform_interval)
+            session.delete(incident)
+            session.commit()
+            return True
 
     def _room(self, session, task_id):
         query = session.query(WorkItem).filter(WorkItem.state.in_(OPEN_WORK))
@@ -56,7 +125,9 @@ class ExecutionStore:
             TaskRun.state.in_(("deferred", "failed")), TaskRun.kind == kind, TaskRun.target_id == target_id,
             TaskRun.id.not_in(used)).order_by(TaskRun.id.desc()).first()
         if previous:
-            run.cursor = {**{k: v for k, v in previous.cursor.items() if k not in {"_draining", "_drain_reason", "_http_attempts"}}, "resume_run_id": previous.id}
+            per_run = {"_draining", "_drain_reason", "_http_attempts", "seen_ids", "newly_discovered_ids",
+                       "search_result_count", "source_truncated", "search_info", "planned_ids"}
+            run.cursor = {**{k: v for k, v in previous.cursor.items() if k not in per_run}, "resume_run_id": previous.id}
         session.add(run)
         session.flush()
         if room:
@@ -97,7 +168,9 @@ class ExecutionStore:
                     if pending and pending["target_id"] != target_id:
                         return None
                     existing.cursor = {**(existing.cursor or {}), "_manual_followup": {"target_id": target_id}}
-                elif existing.state != "queued" or existing.kind == "reanalyze":
+                elif existing.kind == "reanalyze" or (
+                    existing.state != "queued" and self._verification_in(session) is None
+                ):
                     existing.followup = True
                 session.commit()
                 return existing.id
@@ -131,12 +204,16 @@ class ExecutionStore:
 
     def _valid(self, session, run, now):
         task = session.get(WatchTask, run.task_id)
+        incident = self._verification_in(session)
+        cutoff = min(now, incident.started_at) if incident else now
         return (task is not None and task.enabled and task.version == run.task_version
-                and run.state in OPEN_RUN and (run.deadline_at is None or run.deadline_at > now))
+                and run.state in OPEN_RUN and (run.deadline_at is None or run.deadline_at > cutoff))
 
     def claim(self, stage: Stage, now: datetime):
         now = naive(now)
         with self.lock, self.factory() as session:
+            if self._verification_in(session) is not None:
+                return None
             active = session.query(TaskRun).filter_by(state="active").count()
             from sqlalchemy import or_
             waiting_ready = session.query(WorkItem.id).join(TaskRun, TaskRun.id == WorkItem.run_id).filter(
@@ -236,6 +313,8 @@ class ExecutionStore:
         now = naive(now)
         count = 0
         with self.lock, self.factory() as session:
+            incident = self._verification_in(session)
+            cutoff = min(now, incident.started_at) if incident else now
             for item in session.query(WorkItem).filter_by(state="running"):
                 if startup or item.lease_until and item.lease_until <= now:
                     item.state, item.lease_id = "pending", None
@@ -244,7 +323,7 @@ class ExecutionStore:
                 task = session.get(WatchTask, run.task_id)
                 if task is None or not task.enabled or task.version != run.task_version:
                     invalidate_in_session(session, run.task_id)
-                elif run.deadline_at and run.deadline_at <= now:
+                elif run.deadline_at and run.deadline_at <= cutoff:
                     run.state = "deferred"
                     session.query(WorkItem).filter(WorkItem.run_id == run.id,
                         WorkItem.state.in_(OPEN_WORK)).update({"state": "deferred", "lease_id": None})
@@ -303,12 +382,14 @@ class ExecutionStore:
                 item.output = {**item.output, "next": pending[expanded:]}
             session.commit()
 
-    def fail(self, item, now, *, terminal=False, delay_seconds=None, apply=None):
+    def fail(self, item, now, *, terminal=False, delay_seconds=None, apply=None, error=None):
         with self.lock, self.factory() as session:
             row = session.get(WorkItem, item.id)
             if row is None or row.state != "running" or row.lease_id != item.token.lease_id:
                 return
             row.state = "retry" if row.attempt < 3 and not terminal else "failed"
+            if error is not None:
+                row.output = {"error": error}
             row.lease_id = None
             row.not_before = naive(now) + timedelta(seconds=max(2 ** row.attempt, delay_seconds or 0))
             if row.state == "failed" and apply:
@@ -323,6 +404,11 @@ class ExecutionStore:
             row = session.get(WorkItem, item.id)
             run = session.get(TaskRun, item.token.run_id)
             if not run or not self._valid(session, run, naive(now)) or row.state != "running" or row.lease_id != item.token.lease_id:
+                return False
+            if gate == "platform" and self._verification_in(session) is not None:
+                row.state, row.lease_id, row.lease_until = "pending", None, None
+                row.attempt = max(0, row.attempt - 1)
+                session.commit()
                 return False
             key = "$execution:gate:" + gate
             entry = session.get(AppSetting, key)
@@ -358,13 +444,17 @@ class ExecutionStore:
 
     def postpone_gate(self, gate, until):
         with self.lock, self.factory() as session:
-            key = "$execution:gate:" + gate
-            row = session.get(AppSetting, key)
-            if row:
-                row.value = str(max(float(row.value), until))
-            else:
-                session.add(AppSetting(key=key, value=str(until)))
+            self._postpone_gate(session, gate, until)
             session.commit()
+
+    @staticmethod
+    def _postpone_gate(session, gate, until):
+        key = "$execution:gate:" + gate
+        row = session.get(AppSetting, key)
+        if row:
+            row.value = str(max(float(row.value), until))
+        else:
+            session.add(AppSetting(key=key, value=str(until)))
 
     def wait(self, item, now, delay):
         with self.lock, self.factory() as session:
@@ -378,10 +468,15 @@ class ExecutionStore:
     def renew(self, token, now):
         with self.lock, self.factory() as session:
             run = session.get(TaskRun, token.run_id)
-            if run and self._valid(session, run, naive(now)):
+            now = naive(now)
+            if run and self._valid(session, run, now):
                 row = session.query(WorkItem).filter_by(run_id=run.id, state="running", lease_id=token.lease_id).first()
                 if row:
-                    row.lease_until = min(run.deadline_at, naive(now) + timedelta(seconds=self.lease_seconds))
+                    deadline = run.deadline_at
+                    incident = self._verification_in(session)
+                    if incident:
+                        deadline += max(timedelta(), now - incident.started_at)
+                    row.lease_until = min(deadline, now + timedelta(seconds=self.lease_seconds))
                     session.commit()
 
     def has_open_work(self):

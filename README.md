@@ -23,7 +23,7 @@
 - Web 设置页、任务队列、运行日志和 SQLite 持久化
 - 可选 Jev 类型化判断层：逐件评估、置信度裁决和低置信度回落
 - Docker 镜像、noVNC 登录模式和 GitHub Actions CI
-- 按平台发布时间搜索、最近十分钟发布筛选，以及 Windows 独立启动器
+- 平台发布时间排序、最近十分钟至三天的结果筛选，以及 Windows 独立启动器
 
 ## 支持的平台与部署方式
 
@@ -38,17 +38,23 @@ Docker 是推荐的通用部署方式：应用、Python 依赖、Chromium 和 no
 
 ## 快速开始：Windows
 
-从 [v0.3.0 Release](https://github.com/Comui520/second-eye/releases/tag/v0.3.0) 下载 `SecondEye-v0.3.0-windows-x64-setup.exe` 安装，或解压同页的便携 ZIP，双击其中的 `SecondEye.exe`。启动器会打开本机管理页面，在设置中填写模型并登录闲鱼即可使用。关闭启动器或点“退出”会停止后台任务，关闭网页后启动器仍可继续运行。
+下载 Windows x64 安装程序，或完整解压同页的便携 ZIP 后双击其中的 `SecondEye.exe`。启动器会打开本机管理页面。进入「设置 → 账号与抓取」扫码登录闲鱼，在「监控任务」填关键词，保存后点「立即执行」。只验证搜索时可以先留空模型设置。需要需求匹配或品相分析时，再配置相应模型。关闭网页后启动器可以继续运行。 [Windows x64 下载](https://github.com/Comui520/second-eye/releases/latest)
 
 安装包自带 Python、Chromium 和应用依赖，不要求 Docker。数据统一保存在 `%LOCALAPPDATA%\SecondEye`，升级与卸载保留数据。已有源码或 Docker 用户请参阅 [Windows 使用说明](docs/windows.md) 后迁移。安装包未进行代码签名，实测系统为 Windows 11 x64。
 
-Windows 首版支持图片分析，视频抽帧需要另装 FFmpeg。可把 `ffmpeg.exe`、`ffprobe.exe` 及对应 DLL 放入 `%LOCALAPPDATA%\SecondEye\media-tools\bin` 后重启。Docker 镜像仍内置 FFmpeg。
+推荐搭配 Google Chrome 使用。启动器和账号设置提供官方下载入口，闲鱼登录与人工验证窗口会优先使用本机安装的 Chrome。 [Chrome 官方下载](https://www.google.com/intl/zh-CN/chrome/)
+
+从 v0.4.0 起，Windows 安装包和便携版附带 FFmpeg、ffprobe 和所需 DLL，安装后可离线抽帧。Docker 镜像已内置 FFmpeg。
 
 ## 搜索时效
 
-默认通过已登录的 HTTP 搜索接口按“新发布”顺序查询，必要时兼容浏览器搜索；详情和卖家信息仍通过浏览器获取。接口访问同样需要有效 Cookie。新建任务默认每 5 分钟执行，默认抖动为 0，已有任务的周期不会自动修改。商品页可按“最新发布”排序并筛选“最近十分钟发布”，未知发布时间不会混入该筛选。
+默认通过已登录的闲鱼 Web HTTP 搜索查询，接口响应格式变化时用浏览器兼容模式。浏览器会尝试「最新」和「3 天内」等当前页提供的选项，页面只提供普通结果时，以实际返回的排序为准。详情和卖家信息仍通过浏览器获取。新建任务默认每 5 分钟执行，默认抖动为 0。
+
+「命中列表 → 发布时间 → 最近 3 天」对已采集商品按平台发布时间筛选，窗口为近 72 小时。选中时间筛选后，只显示能确认发布时间的商品。平台查询页数和账号可见范围会影响当轮覆盖。任务进度会显示搜索结果数、使用的搜索方式和截断状态。这些兼容与诊断改动随新版构建提供，公开的 v0.3.0 包沿用发行时的行为。
 
 平台索引、分页上限、抓取周期和分析队列都会影响时效，无法保证每件商品发布十分钟内被发现或通知。具体调查和开源项目对比见 [抓取与时效调查](docs/research/2026-11-08-xianyu-search.md)。
+
+HTTP 搜索可以省去打开网页的步骤，仍依赖闲鱼 Web 接口和用户登录。闲鱼小程序合作文档和闲管家公开文档目前查到的是合作应用与卖家管理能力。要用独立来源做全站或垂直品类监控，需要先确认有覆盖对应商品的数据授权，并核对关键词、发布时间、分页和配额，再接入现有采集流程。 [闲鱼合作方接入文档](https://open.goofish.com/doc/development/dev/server.html) · [闲管家商品列表文档](https://s.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/api-93586381)
 
 ## 快速开始：Docker Compose
 
@@ -89,46 +95,31 @@ docker compose down
 
 首次构建会下载 Python 依赖、Chromium、Debian 系统包和 noVNC 组件，耗时取决于网络；后续构建会复用 Docker 缓存。
 
-### 3. Docker 登录
+### 3. Docker 登录与人工验证
 
-Docker 内的 Chromium 不会弹出到宿主机桌面，需要通过 noVNC 网页完成一次登录。默认 noVNC 关闭，避免把远程桌面长期暴露出去。
+在 Docker 宿主机临时启用带密码的 noVNC，就能在网页中操作容器浏览器。用源码启动登录模式时，脚本会为 x64 和 ARM64 容器从 Google 的签名软件源安装 Chrome Stable。正式镜像内置 Chromium。 [Google Chrome for Linux](https://support.google.com/chrome/answer/95346)
 
-Linux/macOS/NAS 可以使用仓库提供的跨平台辅助脚本：
+Linux、macOS 和 NAS 使用 Shell 脚本：
 
 ~~~bash
 ./scripts/start-docker.sh --login
 ~~~
 
-脚本会生成 data/.novnc-password，启动容器并提示访问地址。默认访问（端口可用 NOVNC_PORT 修改）：
-
-~~~text
-http://127.0.0.1:16080/vnc.html
-~~~
-
-完成登录后，关闭 noVNC 并保持应用运行：
-
-~~~bash
-./scripts/start-docker.sh
-~~~
-
-Windows Docker Desktop 可以直接使用 Compose 完成相同操作：
+Windows Docker Desktop 使用 PowerShell 脚本：
 
 ~~~powershell
-New-Item -ItemType Directory -Force data | Out-Null
-Set-Content -Path data/.novnc-password -Value "请替换为至少 8 位密码" -NoNewline
-$env:ENABLE_NOVNC = "1"
-docker compose up -d --build
-Start-Process http://127.0.0.1:16080/vnc.html
+.\scripts\start-docker.ps1 -Login
 ~~~
 
-登录完成后执行：
+脚本会创建或复用 `data/.novnc-password`，并打印 noVNC 地址。默认地址为 `http://127.0.0.1:16080/vnc.html`，可通过 `NOVNC_PORT` 修改端口。
 
-~~~powershell
-$env:ENABLE_NOVNC = "0"
-docker compose up -d
-~~~
+1. 在「设置 → 账号与抓取」打开扫码登录或闲鱼验证窗口。
+2. 在 noVNC 用脚本提示的密码连接，并按闲鱼页面提示操作。人工验证时，完成后点击容器浏览器中的「验证完成，继续监控」，等待应用复查原操作。
+3. 应用确认成功后，再次执行启动脚本，省略 `--login` 或 `-Login` 即可关闭 noVNC。
 
-noVNC 只建议在登录期间开启，不要直接暴露到公网。应用本身没有内置用户认证；如果需要局域网或公网访问，请在反向代理、VPN 或访问控制层增加认证。
+使用已有镜像时，设置 `SECOND_EYE_IMAGE` 后运行 `./scripts/start-docker.sh --login --no-build` 或 `.\scripts\start-docker.ps1 -Login -NoBuild`。如果容器构建网络无法连接 Google 软件源，可以设置 `PROXY` 后重试，或先构建普通镜像再用上述参数启动。
+
+noVNC 只在登录或验证期间开启，通过本机、VPN 或受认证的反向代理访问。应用本身没有内置用户认证。
 
 ### 4. NAS / Linux 长期运行
 
@@ -150,7 +141,7 @@ BIND_ADDRESS=192.168.1.20
 http://192.168.1.20:18000
 ~~~
 
-需要重新登录时临时执行 ./scripts/start-docker.sh --login，完成登录后再次执行不带 --login 的命令关闭 noVNC。
+需要重新登录或人工验证时临时执行 `./scripts/start-docker.sh --login`。完成后再次执行普通启动命令关闭 noVNC。
 
 不要把 BIND_ADDRESS 设置为 0.0.0.0 后直接映射到公网。默认应用和 noVNC 都没有公网安全防护。
 
@@ -227,6 +218,12 @@ Conda 不是运行本项目的必需条件；新用户优先选择 Docker 或 uv
 
 ## 配置
 
+### 第一次使用
+
+概览会按登录、新建监控、执行和查看命中的顺序给出下一步。收起后可用导航中的「使用指南」重新打开。任务运行记录会说明失败原因、处理步骤和诊断码。
+
+「设置 → 模型与判断」的文本和视觉区都可以获取服务商的模型列表。填写 Base URL 与密钥，获取列表并选择模型后保存。也可以直接填写模型名称。视觉模型的图片输入能力可用「测试连接」确认。
+
 ### 规格与价格证据（实验性）
 
 监控任务可在详情页填写目标型号／容量（例如 `iPhone 15 / 256GB`）。
@@ -234,12 +231,17 @@ Conda 不是运行本项目的必需条件；新用户优先选择 Docker 或 uv
 价格私聊、区间价、信息冲突或详情提取失败的商品保留为待确认，不以占位价推荐。
 “待询价提醒”需在任务中主动开启，默认不增加外部通知。
 
+命中列表默认显示“预算内与待核价”：已核实且超出任务预算的商品可切换到“已核实超出预算”或“全部预算范围”查看，采集证据仍保留。待核价商品不根据占位标价直接判定预算。价格排序使用已核实的目标规格价，缺少时使用页面标价供浏览排序；后者不用于推荐。
+
+需求匹配和图片品相分析可以在价格或目标规格待核验时独立执行，性价比与正常推荐仍需明确价格和匹配的规格。分析失败会显示对应步骤的原因；视觉模型“测试连接”也会实际发送一张测试图片。登录时先验证闲鱼接口可用，再保存 Cookie。
+
+更新后重新执行监控任务可刷新当前标价。历史上错误记录的小额价格不会被猜测为万元价格批量修改。
+
 商品详情可单独确认／撤销人工报价，默认有效期 7 天；人工报价优先，但证据变化需复核，
 过期证据不继续作为推荐依据。人工报价与页面价的来源切换不当作降价。
 设置最低品相分后，未核验的图片或多规格共享样品不会绕过门槛。
 
-当前支持可明确识别的商品范围 DOM 数据与 Schema.org Product/Offer，尚未取得真实多规格页面样本来验证所有闲鱼控件，
-不能识别时显示待核验而不是猜测。v0.2.0已接入分阶段调度，并完成合成数据的Windows/Linux容器回归；真实平台组件兼容性仍有上述限制。
+商品详情加载时，程序会读取网页返回的 SKU 标识、属性、标价和可选状态。即使前台只显示总价区间，只要详情数据提供逐规格报价，SecondEye 的详情页就能显示对应价表。页面标价和核实后的规格价分别展示，有询价条件的报价仍保留待核验。详情数据缺少规格表时，继续读取网页可见规格与 Schema.org Product/Offer。
 
 ### 图片与视频证据
 
@@ -252,7 +254,15 @@ Conda 不是运行本项目的必需条件；新用户优先选择 Docker 或 uv
 不保证所有闲鱼页面的视频组件都能识别。视频仅采样起/中/末画面，不验证音频、整段动作或动态故障。
 没有明确规格关联的图片/帧是共享证据，不能据此确认某一SKU的实物品相；任务设置最低品相分时仍需有效评分。
 
-Docker镜像内置FFmpeg/ffprobe。本地uv/Conda运行须自行安装FFmpeg并加入PATH；缺工具时视频不可分析，应用和图片功能仍可用。
+Docker 镜像内置 FFmpeg/ffprobe。本地 uv/Conda 运行时优先复用可用工具；缺少时默认在后台下载对应系统与架构的固定版本，安装到 `DATA_ROOT/media-tools`，无须管理员权限或手动配置 PATH。支持 Windows、Linux、macOS 的 x64/ARM64，设置页“媒体证据与用量”显示下载进度、失败原因和重试按钮。工具准备完成后，后续任务可使用视频抽帧；视频分析开关仍需按需开启。
+
+下载使用已保存的代理设置并校验 SHA256，完整下载缓存保存在 `DATA_ROOT/media-downloads`。网络不通时可配置代理后重试，也可把缓存目录从联网机器复制到离线机器。自动下载可以在设置页关闭，或通过 `MEDIA_TOOLS_AUTO_DOWNLOAD=false` 关闭；关闭后仍可使用已经安装好的工具。手动预下载入口与程序使用同一套校验逻辑：
+
+~~~bash
+uv run python -m goodprice.media.tools --destination data/media-tools --cache data/media-downloads
+~~~
+
+Linux 预编译包面向 glibc 2.28 及更新系统；Alpine 等环境请优先使用项目 Docker 镜像或系统已提供的 FFmpeg。macOS 的系统运行权限仍由系统管理。下载或工具运行失败会明确提示，不影响网页和图片功能。
 视频默认最大100MiB、180秒，下载60秒、解码30秒，缓存1GiB/7天；处理中的视频和临时输出同样计入磁盘预算。
 缓存被清理后保留证据摘要与时间位置，页面显示文件不可用；媒体文件通过内部编号访问，不公开签名下载地址或本地路径。
 相同内容的签名URL变化不会单独触发重复视觉收费，内容/需求/模型/选图设置变化才使分析缓存失效。

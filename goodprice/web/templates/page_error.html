@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ error_title }} - 闲鱼盯价助手{% endblock %}
+{% block page_title %}{{ error_title }}{% endblock %}
+{% block page_description %}{% endblock %}
+{% block content %}
+<section class="empty-state" aria-label="处理提示">
+  <p>{{ error_message }}</p>
+  <a class="btn btn-primary" href="{{ back_url }}">{{ back_label }}</a>
+</section>
+{% endblock %}

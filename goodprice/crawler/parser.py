@@ -1,7 +1,9 @@
 import math
 import re
+import unicodedata
+from dataclasses import dataclass
 from typing import Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -11,16 +13,30 @@ from goodprice.crawler.constants import GOOFISH_ORIGIN
 from goodprice.crawler.offers import parse_offer_candidates
 from goodprice.crawler.publication import parse_publication_time
 from goodprice.media.parser import extract_media_candidates
+from goodprice.offers.pricing import format_yuan, parse_money_cents, parse_price_bounds
 
 BASE_URL = GOOFISH_ORIGIN
-_PRICE_RE = re.compile(r"(\d+(?:\.\d+)?)")
+_PRICE_RE = re.compile(r"\d[\d,]*(?:\s*\.\s*\d+)?\s*万?")
 
 
 def parse_price(text: str) -> float:
-    match = _PRICE_RE.search(text or "")
+    return _search_price(text)[0]
+
+
+def _search_price(text: str) -> tuple[float, str | None]:
+    normalized = re.sub(r"(?<=\d)\s*\.\s*(?=\d)", ".", unicodedata.normalize("NFKC", text or ""))
+    bounds = parse_price_bounds(normalized)
+    if bounds is not None:
+        _, lower, upper = bounds
+        if lower is None:
+            raise ValueError(f"无法解析价格区间: {text!r}")
+        price = lower / 100
+        label = f"¥{format_yuan(price)}"
+        return price, f"{label}–¥{format_yuan(upper / 100)}" if upper is not None else f"{label} 起"
+    match = _PRICE_RE.search(normalized)
     if not match:
         raise ValueError(f"无法解析价格: {text!r}")
-    return float(match.group(1))
+    return parse_money_cents(re.sub(r"\s+", "", match.group(0))) / 100, None
 
 
 def extract_id(href: str) -> Optional[str]:
@@ -49,6 +65,14 @@ def parse_search_html(html: str, card_selector: str = sel.RESULT_CARD) -> list[L
             href = link_el.get("href") if link_el else None
         if not href:
             continue
+        try:
+            item_url = _absolute(href)
+            address = urlsplit(item_url)
+        except ValueError:
+            continue
+        host = address.hostname or ""
+        if address.scheme != "https" or (host != "goofish.com" and not host.endswith(".goofish.com")):
+            continue
         external_id = extract_id(href)
         if not external_id or external_id in seen:
             continue
@@ -58,7 +82,7 @@ def parse_search_html(html: str, card_selector: str = sel.RESULT_CARD) -> list[L
             continue
         price_el = card.select_one(sel.PRICE)
         try:
-            price = parse_price(price_el.get_text() if price_el else "")
+            price, price_label = _search_price(price_el.get_text() if price_el else "")
         except ValueError:
             continue
         img_el = card.select_one(sel.IMAGE)
@@ -74,7 +98,8 @@ def parse_search_html(html: str, card_selector: str = sel.RESULT_CARD) -> list[L
                 external_id=external_id,
                 title=title,
                 price=price,
-                url=_absolute(href),
+                price_label=price_label,
+                url=item_url,
                 image_urls=[_absolute(u) for u in image_urls],
                 seller=None,
                 location=location_el.get_text(strip=True) if location_el else None,
@@ -93,12 +118,21 @@ def _price_text(value) -> str:
     return str(value) if value is not None else ""
 
 
-def parse_search_response(payload: dict, now=None) -> list[ListingData]:
-    """Parse only item cards from the known PC search result list."""
+@dataclass(frozen=True)
+class SearchPage:
+    items: list[ListingData]
+    has_next: bool
+    incomplete: bool
+    raw_count: int
+
+
+def parse_search_page(payload: dict, now=None) -> SearchPage:
+    """Parse PC search cards and preserve evidence that result coverage is incomplete."""
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict) or not isinstance(data.get("resultList"), list):
         raise CrawlerResponseError("闲鱼搜索响应结构无法识别")
     items = {}
+    recognized = 0
     for entry in data["resultList"]:
         if not isinstance(entry, dict):
             continue
@@ -117,40 +151,54 @@ def parse_search_response(payload: dict, now=None) -> list[ListingData]:
             continue
         if args.get("biz_type", "item") != "item" or any(
                 block.get("isRecommend") in (True, "true", "1") for block in (entry, row, main, content)):
+            recognized += 1
             continue
         external_id = str(content.get("itemId") or args.get("item_id") or row.get("id") or "")
         title = str(content.get("title") or row.get("title") or "").strip()
         if not external_id or not title:
             continue
         try:
-            price = parse_price(_price_text(content.get("price", content.get("priceText"))).replace(",", ""))
+            price, price_label = _search_price(_price_text(content.get("price", content.get("priceText"))))
         except ValueError:
             continue
         if not math.isfinite(price) or price < 0:
             continue
+        recognized += 1
         image = content.get("picUrl")
         published = args.get("publishTime") or content.get("publishTime") or content.get("createTime")
         items.setdefault(external_id, ListingData(
-            external_id=external_id, title=title, price=price,
+            external_id=external_id, title=title, price=price, price_label=price_label,
             url=f"{BASE_URL}/item?id={external_id}",
             image_urls=[_absolute(image)] if isinstance(image, str) and is_product_image(image) else [],
             seller=content.get("userNickName") or content.get("userNick"), location=content.get("area"),
             published_at=parse_publication_time(published, now),
         ))
-    return list(items.values())
+    raw_count = len(data["resultList"])
+    incomplete = recognized < raw_count
+    if not items and incomplete:
+        raise CrawlerResponseError("闲鱼搜索返回了无法识别的商品卡片")
+    info = data.get("resultInfo")
+    has_next = info.get("hasNextPage") if isinstance(info, dict) else None
+    if has_next is None:
+        has_next = raw_count >= 30
+    return SearchPage(list(items.values()), has_next is True or str(has_next).lower() == "true",
+                      incomplete, raw_count)
+
+
+def parse_search_response(payload: dict, now=None) -> list[ListingData]:
+    return parse_search_page(payload, now).items
 
 
 def parse_detail_html(html: str) -> ListingDetail:
     soup = BeautifulSoup(html, "html.parser")
     variants: list[dict] = []
     range_el = soup.select_one(sel.DETAIL_PRICE_RANGE)
-    if range_el:
-        m = re.search(r"(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)", range_el.get_text(" ", strip=True))
-        if m:
-            variants = [
-                {"name": "最低价", "price": float(m.group(1))},
-                {"name": "最高价", "price": float(m.group(2))},
-            ]
+    bounds = parse_price_bounds(range_el.get_text("", strip=True)) if range_el else None
+    if bounds and bounds[1] is not None and bounds[2] is not None:
+        variants = [
+            {"name": "最低价", "price": bounds[1] / 100},
+            {"name": "最高价", "price": bounds[2] / 100},
+        ]
     desc = ""
     desc_el = soup.select_one(sel.DETAIL_DESC)
     if desc_el:

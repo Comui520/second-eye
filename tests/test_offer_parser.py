@@ -1,4 +1,22 @@
+import pytest
+
 from goodprice.crawler.offers import parse_offer_candidates
+
+
+def test_native_detail_split_digits_and_sibling_unit_are_exact():
+    from datetime import datetime, timezone
+
+    from goodprice.offers.pricing import decide_price
+
+    for markup, expected in [
+        ('<span>9</span><span>136</span>', 913600),
+        ('<span>1</span><span>.04</span><span>万</span>', 1040000),
+    ]:
+        offer = parse_offer_candidates(_current_detail(markup))[0]
+        assert decide_price(offer, None, datetime.now(timezone.utc), 1200).amount_cents == expected
+    html = _current_detail("1.04").replace('</div></div></div>', '</div><span>万</span></div></div></div>', 1)
+    offer = parse_offer_candidates(html)[0]
+    assert decide_price(offer, None, datetime.now(timezone.utc), 1200).amount_cents == 1040000
 
 
 def _current_detail(price="230", extra="", description="功能正常，无明显损坏"):
@@ -40,6 +58,7 @@ def test_current_goofish_ranges_inquiries_and_ambiguous_prices_stay_unverified()
         _current_detail("230 - 300"),
         _current_detail(description="标价非售价，价格私聊咨询"),
         _current_detail(extra='<button>选择规格</button>'),
+        '<main data-item-detail><span data-item-price>¥1.2万元</span><button data-sku-selector>选择套餐</button></main>',
         _current_detail(extra='<div class="tips--second"><div class="value--second"><div class="price--second">300</div></div></div>'),
         _current_detail().replace('</div></div></div>', '<span>起</span></div></div></div>', 1),
         _current_detail().replace('</div></div></div>', '<span>-300</span></div></div></div>', 1),
@@ -69,27 +88,42 @@ def test_current_price_metadata_does_not_invalidate_manual_quotes():
         assert decide_price(after, quote, now, 1200).state == "exact"
 
 
-def test_manual_quote_cannot_override_unknown_native_sku_identity():
+@pytest.mark.parametrize("html", [
+    _current_detail(extra="<button>选择规格</button>"),
+    '<main data-item-detail><button data-sku-selector>选择套餐</button></main>',
+])
+def test_manual_quote_cannot_override_unknown_native_sku_identity(html):
     from datetime import datetime, timedelta, timezone
 
     from goodprice.offers.pricing import decide_price, offer_fingerprint
     from goodprice.offers.types import QuoteInput
 
     now = datetime.now(timezone.utc)
-    offer = parse_offer_candidates(_current_detail(extra="<button>选择规格</button>"))[0]
+    offer = parse_offer_candidates(html)[0]
     quote = QuoteInput("default", 25000, now, now + timedelta(days=1), offer_fingerprint(offer))
     assert decide_price(offer, quote, now, 1200).state != "exact"
 
 
 def test_reads_actual_sku_combinations_not_price_range():
+    from datetime import datetime, timezone
+
+    from goodprice.offers.pricing import decide_price
+
     html = '''<main data-item-detail>
       <div data-sku-id="part" data-attributes='{"型号":"配件"}' data-price="99"></div>
-      <div data-sku-id="128" data-attributes='{"型号":"iPhone 15","容量":"128GB"}' data-price="1200"></div>
-      <div data-sku-id="256" data-attributes='{"型号":"iPhone 15","容量":"256GB"}' data-price="1500"></div>
-      </main><aside><div data-sku-id="ad" data-price="1"></div></aside>'''
+      <div data-sku-id="body" data-name="单机身" data-attributes='{"套餐":"单机身"}'
+           data-price="1.2万元"></div>
+      <div data-sku-id="kit" data-name="套机" data-attributes='{"套餐":"套机","镜头":"24–70mm"}'
+           data-price="16000"></div>
+      <div data-item-media><img data-sku-id="kit" src="/fixture.jpg"></div>
+      <aside data-recommend><div data-sku-id="ad" data-price="1"></div></aside>
+      </main>'''
     offers = parse_offer_candidates(html)
-    assert [o.key for o in offers] == ["sku:part", "sku:128", "sku:256"]
-    assert offers[2].claims[0].amount_cents == 150000
+    now = datetime.now(timezone.utc)
+    assert [o.key for o in offers] == ["sku:part", "sku:body", "sku:kit"]
+    assert [(o.name, decide_price(o, None, now, 1200).amount_cents) for o in offers] == [
+        ("", 9900), ("单机身", 1200000), ("套机", 1600000),
+    ]
 
 
 def test_only_range_is_not_exact_sku():
@@ -97,6 +131,37 @@ def test_only_range_is_not_exact_sku():
     assert len(offers) == 1
     assert offers[0].claims[0].kind == "range_or_from"
     assert offers[0].claims[0].amount_cents is None
+
+
+@pytest.mark.parametrize(("markup", "expected"), [
+    ("1.2万元起", (1200000, None)),
+    ("12,000元 – ¥1.6万元", (1200000, 1600000)),
+    ("1.2~1.6万元", (1200000, 1600000)),
+    ("<span>1</span><span>.2</span></div><span>万元起</span><div>", (1200000, None)),
+])
+def test_native_price_bounds_keep_currency_magnitude(markup, expected):
+    claim = parse_offer_candidates(_current_detail(markup))[0].claims[0]
+    assert claim.kind == "range_or_from"
+    assert claim.amount_cents is None
+    assert (claim.min_cents, claim.max_cents) == expected
+
+
+def test_reads_product_scoped_structured_options_even_with_listing_headline():
+    html = _current_detail("1.2万起", extra='''<button>选择套餐</button>
+      <script type="application/ld+json">{
+        "@type": "Product", "offers": [
+          {"@type": "Offer", "sku": "body", "name": "单机身",
+           "price": "1.2万元", "priceCurrency": "CNY",
+           "itemOffered": {"additionalProperty": [{"name": "套餐", "value": "单机身"}]}},
+          {"@type": "Offer", "sku": "kit", "name": "套机",
+           "price": "16000", "priceCurrency": "CNY",
+           "itemOffered": {"additionalProperty": [{"name": "套餐", "value": "套机"}, {"name": "镜头", "value": "24-70mm"}]}}
+        ]}</script>''')
+    offers = parse_offer_candidates(html)
+    assert [(o.key, o.name, dict(o.attributes), o.claims[0].amount_cents) for o in offers] == [
+        ("sku:body", "单机身", {"套餐": "单机身"}, 1200000),
+        ("sku:kit", "套机", {"套餐": "套机", "镜头": "24-70mm"}, 1600000),
+    ]
 
 
 def test_inquiry_and_unknown_do_not_invent_prices():

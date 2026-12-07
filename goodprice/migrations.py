@@ -13,6 +13,7 @@ from goodprice.models import (
     SchemaVersion,
     TaskRun,
     WorkItem,
+    XianyuVerification,
 )
 
 
@@ -21,7 +22,7 @@ def migrate_offer_schema(session) -> None:
     tables = set(inspect(connection).get_table_names())
     legacy = "schema_versions" not in tables and "watch_tasks" in tables
     for model in (SchemaVersion, ListingOffer, OfferObservation, ManualQuote, OfferEvaluationRecord, MediaAsset, AnalysisCache,
-                  TaskRun, WorkItem, NotificationEvent, NotificationDelivery):
+                  TaskRun, WorkItem, NotificationEvent, NotificationDelivery, XianyuVerification):
         model.__table__.create(connection, checkfirst=True)
     if session.get(SchemaVersion, 1) is None:
         session.add(SchemaVersion(id=1, version=3, legacy_install=legacy))

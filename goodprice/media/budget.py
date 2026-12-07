@@ -68,6 +68,12 @@ class MediaBudget:
             raise ValueError("Media path outside controlled cache")
         return absolute
 
+    def preview_path(self, path: Path) -> Path:
+        path = self.checked(path)
+        if path.suffix != ".jpg" or (path.exists() and not path.is_file()):
+            raise ValueError("Media preview needs a cached JPEG file")
+        return path
+
     def _files(self):
         return [p for p in self.root.rglob("*") if p.is_file() and not p.is_symlink()
                 and p.resolve().is_relative_to(self.root)

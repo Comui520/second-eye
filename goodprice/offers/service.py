@@ -9,6 +9,7 @@ from goodprice.models import (
     OfferObservation,
     WatchTask,
 )
+from goodprice.offers.matching import match_variant
 from goodprice.offers.pricing import decide_price, offer_fingerprint, utc
 from goodprice.offers.types import OfferCandidate, PriceClaim, QuoteInput
 
@@ -41,6 +42,7 @@ class OfferService:
         row.effective_price_source, row.price_evidence_fingerprint = decision.source, offer_fingerprint(candidate)
         row.price_valid_until = utc(decision.fresh_until).replace(tzinfo=None) if decision.fresh_until else None
         row.price_task_version = task.version if task else None
+        row.price_target_match = match_variant(task.target_variant, candidate.attributes, listing.title) if task else None
 
     def record_observation(self, listing_id: int, offer: OfferCandidate, *, session=None, now=None) -> int:
         if not offer.key or not offer.claims:

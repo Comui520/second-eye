@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime, timedelta
 from typing import Callable, Optional
+
+from pydantic import TypeAdapter, ValidationError
 
 from goodprice.constants import SCORE_MAX
 from goodprice.models import Listing, Notification, WatchTask
+
+_INTEGER = TypeAdapter(int)
 
 
 def normalize_task_data(data: dict, default_interval_minutes: int = 20) -> dict:
@@ -13,28 +18,35 @@ def normalize_task_data(data: dict, default_interval_minutes: int = 20) -> dict:
     if not keyword:
         raise ValueError("关键词不能为空")
 
-    def number(name: str) -> float:
-        value = float(data.get(name) or 0)
+    def price(name: str, label: str) -> float:
+        try:
+            value = float(data.get(name) or 0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{label}必须是非负的有限数字") from exc
         if not math.isfinite(value) or value < 0:
-            raise ValueError(f"{name} 必须是非负的有限数字")
+            raise ValueError(f"{label}必须是非负的有限数字")
         return value
 
-    min_price = number("min_price")
-    max_price = number("max_price")
+    def integer(name: str, label: str, default: int) -> int:
+        value = data.get(name)
+        try:
+            return default if value in (None, "") else _INTEGER.validate_python(value)
+        except ValidationError as exc:
+            raise ValueError(f"{label}必须是整数") from exc
+
+    min_price = price("min_price", "价格下限")
+    max_price = price("max_price", "价格上限")
     if max_price and min_price > max_price:
         raise ValueError("最低价不能高于最高价")
 
-    try:
-        score_value = data.get("min_condition_score", 0)
-        interval_value = data.get("interval_minutes", default_interval_minutes)
-        min_condition_score = int(0 if score_value in (None, "") else score_value)
-        interval_minutes = int(default_interval_minutes if interval_value in (None, "") else interval_value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("品相分数和抓取间隔必须是整数") from exc
+    min_condition_score = integer("min_condition_score", "最低品相分", 0)
+    interval_minutes = integer("interval_minutes", "搜索间隔", default_interval_minutes)
     if not 0 <= min_condition_score <= SCORE_MAX:
         raise ValueError(f"最低品相分必须在 0 到 {SCORE_MAX} 之间")
     if interval_minutes < 1:
-        raise ValueError("抓取间隔不能小于 1 分钟")
+        raise ValueError("搜索间隔不能小于 1 分钟")
+    if interval_minutes > (datetime.max - datetime.now()) // timedelta(minutes=1):
+        raise ValueError("搜索间隔超出可安排的范围")
 
     return {
         **data,

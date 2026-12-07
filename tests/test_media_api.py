@@ -10,6 +10,7 @@ def test_media_api_confined_to_ids_and_cache_root(session_factory, base_settings
     root.mkdir(parents=True, exist_ok=True)
     image = root / "sample.jpg"
     image.write_bytes(b"jpeg")
+    (root / "legacy.png").write_bytes(b"preview")
     outside = tmp_path / "secret.jpg"
     outside.write_bytes(b"secret")
     with session_factory() as session:
@@ -18,11 +19,15 @@ def test_media_api_confined_to_ids_and_cache_root(session_factory, base_settings
         session.flush()
         valid = MediaAsset(listing_id=row.id, key="one", kind="image", relative_path="sample.jpg", status="ready")
         invalid = MediaAsset(listing_id=row.id, key="two", kind="image", relative_path=str(outside), status="ready")
-        session.add_all([valid, invalid])
+        incompatible = MediaAsset(listing_id=row.id, key="three", kind="frame", relative_path="legacy.png", status="ready")
+        session.add_all([valid, invalid, incompatible])
         session.commit()
     client = TestClient(app)
     assert client.get(f"/media/{valid.id}").content == b"jpeg"
     assert client.get(f"/media/{invalid.id}").status_code == 404
+    detail = client.get(f"/listings/{row.id}").text
+    assert f'href="/media/{valid.id}"' in detail
+    assert f'href="/media/{invalid.id}"' not in detail and f'href="/media/{incompatible.id}"' not in detail
     assert client.get("/media/9999").status_code == 404
     image.unlink()
     assert client.get(f"/media/{valid.id}").status_code == 404

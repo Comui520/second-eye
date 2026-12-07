@@ -1,0 +1,33 @@
+{% macro run_action(oob=false) %}
+<form id="task-detail-run" method="post" action="/tasks/{{ task.id }}/run" data-task-live{% if oob %} hx-swap-oob="true"{% endif %}>
+  <input type="hidden" name="view" value="detail">
+  <button id="task-run-{{ task.id }}" class="btn btn-primary" {% if not task.enabled or task.id in running_ids or task.id in queued_ids %}disabled{% endif %}>{{ '加入队列' if verification_pending else '立即执行' }}</button>
+</form>
+{% endmacro %}
+
+{% macro overview(oob=false) %}
+<dl id="task-stats" class="surface task-stats" aria-label="任务概况" data-task-live{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div><dt>任务状态</dt><dd>{% include "task_state.html" %}</dd></div>
+  <div><dt>已采集商品</dt><dd>{{ stats.listings }}</dd></div>
+  <div><dt>通知记录</dt><dd>{{ stats.notifications }}</dd></div>
+  <div><dt>上次搜索</dt><dd>{{ task.last_run_at|publication_time if task.last_run_at else '—' }}</dd></div>
+</dl>
+{% endmacro %}
+
+{% macro recent_results(oob=false) %}
+<section id="task-recent-items" class="surface task-section" aria-labelledby="recent-task-matches" data-task-live{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% set listings_url = '/listings?task_id=' ~ task.id ~ '&show=all&budget=all' %}
+  <header class="task-section-heading">
+    <h2 id="recent-task-matches">最近采集</h2><a id="task-recent-all" href="{{ listings_url }}" class="text-link">查看全部 →</a>
+  </header>
+  {% if recent %}
+  <ul class="task-list">
+    {% for item in recent %}
+    <li class="task-result"><a id="task-recent-{{ item.id }}" href="/listings/{{ item.id }}?return_to={{ listings_url|urlencode }}">{{ item.title }}</a><span>{{ item.price_label or ('¥' ~ (item.price|money)) }} <small>页面标价</small></span></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="task-no-results">{{ '搜索完成后会在这里显示采集到的商品。' if not task.last_run_at else '这个任务暂无已采集的商品。' }}</p>
+  {% endif %}
+</section>
+{% endmacro %}

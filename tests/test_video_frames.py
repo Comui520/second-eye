@@ -47,7 +47,7 @@ def test_real_generated_video_samples_start_middle_end(tmp_path):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg absent on host; required in Docker validation")
     path = tmp_path / "test.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=4", "-t", "3", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=20)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=4", "-t", "3", "-c:v", "mpeg4", "-pix_fmt", "yuv420p", str(path)], check=True, timeout=20)
     frames = extract_frames(path, 3, tmp_path / "frames", 20, 1)
     assert len(frames) == 3
     assert [f.timestamp_ms for f in frames] == [0, 1375, 2750]

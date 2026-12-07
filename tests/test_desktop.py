@@ -56,9 +56,13 @@ def test_user_installed_media_tools_are_found_without_changing_system_path(tmp_p
 
 @pytest.mark.skipif(os.name != "nt", reason="Headed Chromium requires a Windows desktop")
 def test_runtime_tool_check_supports_image_only_package_without_ffmpeg(tmp_path, monkeypatch):
+    from goodprice.crawler.login import LoginSession
+
     monkeypatch.setattr(desktop.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(LoginSession, "_system_chrome_available", staticmethod(lambda: False))
     result = desktop._verify_tools(tmp_path)
     assert result == {"chromium_headless": True, "chromium_headed": True,
+                      "verification_browser": "Chromium",
                       "ffmpeg": False, "ffprobe": False}
 
 

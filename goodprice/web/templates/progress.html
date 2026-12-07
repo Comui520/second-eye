@@ -1,29 +1,59 @@
-{% if running %}
-<div id="progress-card" class="bg-white rounded shadow p-4 mb-6" hx-get="/tasks/progress" hx-trigger="every 2s" hx-target="#progress-card" hx-swap="outerHTML">
-  <div class="flex items-center justify-between mb-2">
-    <h3 class="font-semibold">任务 #{{ running }} {{ '排队中…' if status == 'queued' else '执行中…' }}{% if status != 'queued' %} 已处理 {{ items|length }} 个{% endif %}</h3>
-    <span class="text-xs text-gray-400">每 2 秒自动刷新</span>
+{% if progress_task %}
+{% set in_flight = status in ['queued', 'active', 'waiting_capacity', 'waiting_verification'] %}
+{% set listings_url = '/listings?task_id=' ~ progress_task.id ~ '&show=all&budget=all' %}
+<section id="progress-card" class="surface task-section" aria-label="搜索运行记录" data-ui-state="{{ status }}"{% if in_flight and not task_view %} hx-get="/tasks/progress?task_id={{ progress_task.id }}" hx-trigger="every 2s" hx-target="#progress-card" hx-swap="outerHTML"{% endif %}>
+  <header class="task-section-heading">
+    <div>
+      <h2>{% if status == 'queued' %}已提交执行请求{% elif status == 'waiting_verification' %}等待闲鱼验证{% elif status == 'waiting_capacity' %}等待运行资源{% elif status == 'active' %}执行中{% elif status == 'completed' %}本次运行已完成{% elif status == 'failed' %}本次运行失败{% elif status == 'cancelled' %}本次运行已取消{% else %}本次运行已延后{% endif %}</h2>
+      <p>{% if task_view == 'detail' %}{{ progress_task.keyword }}{% else %}<a id="progress-task-{{ progress_task.id }}" href="/tasks/{{ progress_task.id }}#progress-area">{{ progress_task.keyword }}</a>{% endif %}{% if status == 'queued' %} · 排队中{% endif %}</p>
+    </div>
+    <div class="task-row-actions">
+      {% if has_results or items %}<a id="progress-results-{{ progress_task.id }}" class="btn btn-sm btn-outline" href="{{ listings_url }}">查看全部商品</a>{% endif %}
+      {% if status == 'waiting_verification' %}<a class="btn btn-sm btn-outline" href="/settings#account">前往闲鱼验证</a>{% endif %}
+      {% if not in_flight and progress_task.enabled and progress_task.id not in running_ids and progress_task.id not in queued_ids %}
+      <form method="post" action="/tasks/{{ progress_task.id }}/run"><input type="hidden" name="view" value="{{ task_view or 'list' }}"><button id="task-run-again-{{ progress_task.id }}" class="btn btn-sm btn-outline">{{ '加入队列' if verification_pending else '再次执行' }}</button></form>
+      {% endif %}
+    </div>
+  </header>
+  {% if failure %}
+  <div class="task-diagnostic" data-diagnostic-code="{{ failure.code }}">
+    <h3>{{ failure.title }}</h3>
+    <dl>
+      <div><dt>发生了什么</dt><dd>{{ failure.reason }}。</dd></div>
+      <div><dt>怎么处理</dt><dd>{{ failure.recovery }}。</dd></div>
+    </dl>
+    <footer>
+      {% if failure.url %}<a id="progress-recovery-{{ progress_task.id }}" class="btn btn-sm btn-outline" href="{{ failure.url }}">{{ failure.action }} <span aria-hidden="true">→</span></a>{% endif %}
+      <small>诊断码 <code>{{ failure.code }}</code></small>
+    </footer>
   </div>
-  <ul class="divide-y">
+  {% elif status == 'cancelled' %}
+  <div class="task-run-detail"><p>本轮剩余步骤已停止。{% if not progress_task.enabled %}启用任务后可重新执行。{% elif run_version != progress_task.version %}任务条件已更新，可按当前条件重新执行。{% else %}可重新执行任务。{% endif %}</p></div>
+  {% elif status == 'waiting_verification' %}
+  <div class="task-run-detail"><p>本轮会保留在队列中，待闲鱼验证通过后继续。</p></div>
+  {% elif waiting_for_reanalysis %}
+  <div class="task-run-detail"><p>单件商品的重新分析结束后，将开始搜索。</p></div>
+  {% elif followup and in_flight %}
+  <div class="task-run-detail"><p>下一轮搜索已排队。</p></div>
+  {% elif status == 'waiting_capacity' %}
+  <div class="task-run-detail"><p>运行资源可用后，本轮会继续处理。</p></div>
+  {% endif %}
+  {% if result_count is defined and result_count is not none %}
+  <div class="task-run-detail">
+    <p>{% if not result_count %}本次搜索没有返回商品。{% elif not match_count %}闲鱼返回 {{ result_count }} 件商品，均被任务的排除词过滤。{% else %}闲鱼返回 {{ result_count }} 件商品，{{ match_count }} 件通过排除词筛选。{% if new_count %}已保存的新发现 {{ new_count }} 件。{% endif %}{% endif %}</p>
+    {% if search_info.source or source_truncated %}
+    <p class="task-run-source">{% if search_info.source %}{{ '闲鱼 HTTP 搜索' if search_info.source == 'http' else '闲鱼浏览器搜索' }}{% if search_info.window_minutes %} · 已选网页的 3 天内筛选{% elif search_info.sort == 'create_desc' %} · 按发布时间降序{% else %} · 排序由闲鱼页面决定{% endif %}{% endif %}{% if source_truncated %}{% if search_info.source %} · {% endif %}仅检查部分结果{% endif %}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if items %}
+  <ul class="task-list">
     {% for item in items %}
-    <li class="py-1.5 flex items-center gap-2 text-sm">
-      <a href="{{ item.url }}" target="_blank" class="flex-1 truncate hover:text-blue-600">{{ item.title }}</a>
-      <span class="text-red-600 font-medium">¥{{ item.price }}</span>
-      {% if item.requirement_match is not none %}
-      <span class="px-1.5 py-0.5 rounded text-xs {{ 'bg-green-100 text-green-700' if item.requirement_match else 'bg-red-100 text-red-700' }}">需求{{ '匹配' if item.requirement_match else '不匹配' }}</span>
-      {% endif %}
-      {% if item.condition_score %}
-      <span class="px-1.5 py-0.5 rounded text-xs bg-yellow-100 text-yellow-700">品相{{ item.condition_score }}</span>
-      {% endif %}
-      {% if item.notified_at %}<span class="px-1.5 py-0.5 rounded text-xs bg-blue-100 text-blue-700">已通知</span>{% endif %}
-      {% if item.seller_risk and item.seller_risk.risk_level %}
-        {% set lv = item.seller_risk.risk_level %}
-        <span class="px-1.5 py-0.5 rounded text-xs {% if lv == '低' %}bg-green-100 text-green-700{% elif lv == '中' %}bg-yellow-100 text-yellow-700{% elif lv == '高' %}bg-red-100 text-red-700{% else %}bg-gray-200 text-gray-600{% endif %}">风险{{ lv }}</span>
-      {% endif %}
-    </li>
+    <li class="task-result"><a id="progress-item-{{ item.id }}" href="/listings/{{ item.id }}?return_to={{ listings_url|urlencode }}">{{ item.title }}</a><span>{{ item.price_label or ('¥' ~ (item.price|money)) }} <small>页面标价</small></span></li>
     {% endfor %}
   </ul>
-</div>
+  {% endif %}
+</section>
 {% else %}
-<div id="progress-card"></div>
+<div id="progress-card" data-ui-state="idle"></div>
 {% endif %}

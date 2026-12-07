@@ -26,6 +26,14 @@ def payload(items, has_next=False):
         "resultList": items, "resultInfo": {"hasNextPage": has_next}}}
 
 
+def test_search_response_keeps_the_range_with_a_shared_currency_unit():
+    from goodprice.crawler.parser import parse_search_page
+
+    listing = parse_search_page(payload([item(price=[{"text": "1.2"}, {"text": "–1.6 万元"}])])).items[0]
+    assert listing.price == 12000
+    assert listing.price_label == "¥12,000–¥16,000"
+
+
 def client(handler, **kwargs):
     from goodprice.crawler.mtop import MtopSearchClient
 
@@ -157,6 +165,22 @@ def test_empty_results_are_valid_without_browser_fallback():
     assert search.search("相机") == [] and search.last_search_info["pages"] == 1
 
 
+def test_nonempty_unknown_result_cards_trigger_fallback():
+    from goodprice.crawler.base import CrawlerResponseError
+
+    search = client(lambda request: httpx.Response(200, json=payload([{"itemCardV2": {"id": "1"}}])),
+                    request_interval_seconds=0)
+    with pytest.raises(CrawlerResponseError):
+        search.search("相机")
+
+
+def test_http_mixed_schema_retains_identified_items_and_marks_coverage_as_partial():
+    entries = [item("known"), {"itemCardV2": {"id": "unreadable"}}]
+    search = client(lambda request: httpx.Response(200, json=payload(entries)), request_interval_seconds=0)
+    assert [row.external_id for row in search.search("相机")] == ["known"]
+    assert search.last_search_info["truncated"]
+
+
 def test_transport_failure_has_no_request_url_or_cookie_in_error():
     def respond(request):
         raise httpx.ReadTimeout("private-host-and-value", request=request)
@@ -197,6 +221,12 @@ def test_price_object_and_malformed_optional_fields_are_handled_per_card():
     malformed["data"]["item"]["main"]["exContent"] = "invalid"
     rows = parse_search_response(payload([malformed, valid]))
     assert len(rows) == 1 and rows[0].price == 2345.6
+
+
+def test_http_price_fragments_preserve_ten_thousand_unit():
+    row = item(price=[{"text": "¥"}, {"text": " 1 "}, {"text": " .2"}, {"text": " 万元"}])
+    search = client(lambda request: httpx.Response(200, json=payload([row])), request_interval_seconds=0)
+    assert search.search("相机")[0].price == 12000
 
 
 def test_cookie_renewal_accepts_same_origin_and_rejects_foreign_domain():

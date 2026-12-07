@@ -46,7 +46,8 @@ class OfferPipeline:
                 if gate.rowcount != 1:
                     raise StaleEvaluation("任务已暂停或条件已变化")
             if record_observations:
-                ids = [self.offers.record_observation(listing_id, o, session=session, now=now) for o in candidates[:20]]
+                # Display the full catalog while keeping per-run model evaluation bounded.
+                ids = [self.offers.record_observation(listing_id, o, session=session, now=now) for o in candidates][:20]
             else:
                 existing = {o.offer_key: o.id for o in session.query(ListingOffer).filter_by(listing_id=listing_id)}
                 ids = [existing[o.key] for o in candidates[:20]]
@@ -62,6 +63,8 @@ class OfferPipeline:
                 payload = assess_offer(task, listing, candidate, value, now, vision_enabled=self.vision_enabled,
                     condition_score=condition_score, requirement_match=requirement_match,
                     visual_valid=visual_valid, ready=ready)
+                payload["requirement_reason"] = (scoped.get("requirement_reason")
+                    if per_offer_results is not None else listing.requirement_reason)
                 latest = session.query(OfferObservation).filter_by(offer_id=offer_id).order_by(
                     OfferObservation.id.desc()).first()
                 payload["fingerprint"] = latest.fingerprint
@@ -135,9 +138,16 @@ class OfferPipeline:
                     continue
                 candidate = decode_offer(observation.payload)
                 scoped_claims = [c for c in candidate.claims if c.scope_key in (None, "", candidate.key)]
+                sku_claim = next((c for c in scoped_claims if c.source == "sku" and c.evidence_id.startswith("pc-detail:")), None)
+                if sku_claim and offer.seen_in_latest_detail:
+                    item["sku_listing"] = {"amount_cents": sku_claim.amount_cents,
+                                           "observed_at": utc(sku_claim.observed_at)}
                 expiry = min((utc(c.observed_at) for c in scoped_claims), default=utc(now)) + timedelta(minutes=task.interval_minutes if task else 20)
                 item["observation_fresh"] = bool(scoped_claims and expiry > utc(now) and
                     all(utc(c.observed_at) <= utc(now) + timedelta(seconds=5) for c in scoped_claims))
+                item["can_confirm_quote"] = (offer.seen_in_latest_detail and item["observation_fresh"]
+                    and offer.availability != "unavailable" and (task is None or task.fetch_detail)
+                    and not any(c.evidence_id in ("duplicate", "truncated") for c in scoped_claims))
                 item["target_match"] = match_variant(task.target_variant, candidate.attributes, listing.title) if task else "uncertain"
                 value = None if quote is None else QuoteInput(candidate.key, quote.amount_cents,
                     utc(quote.confirmed_at), utc(quote.expires_at), quote.evidence_fingerprint, quote.revoked)
@@ -152,7 +162,8 @@ class OfferPipeline:
                     fresh_until=decision.fresh_until.isoformat() if decision.fresh_until else None,
                     reason=decision.reason, quote_id=quote.id if quote else None)
                 item.update(quote_confirmed_at=utc(quote.confirmed_at).isoformat() if quote else None,
-                            quote_expires_at=utc(quote.expires_at).isoformat() if quote else None)
+                            quote_expires_at=utc(quote.expires_at).isoformat() if quote else None,
+                            quote_amount_cents=quote.amount_cents if quote else None)
                 evaluation = dict(record.payload or {}) if record else {}
                 item["evaluation_current"] = (offer.seen_in_latest_detail and task is not None and evaluation.get("task_version") == task.version
                     and evaluation.get("fingerprint") == observation.fingerprint)
@@ -169,16 +180,30 @@ class OfferPipeline:
             return result
 
 
-def present_listings(listings, factory, vision_enabled=True):
+def present_listings(listings, factory, vision_enabled=True, *, offer_snapshots=None):
     from types import SimpleNamespace
+
+    from sqlalchemy import tuple_
+
+    from goodprice.models import Seller
 
     pipeline = OfferPipeline(factory, vision_enabled=vision_enabled)
     result = []
-    snapshots = pipeline.snapshot_many([listing.id for listing in listings], datetime.now().astimezone())
+    snapshots = (offer_snapshots if offer_snapshots is not None else
+                 pipeline.snapshot_many([listing.id for listing in listings], datetime.now().astimezone()))
+    seller_keys = {(listing.platform, listing.seller_uid) for listing in listings if listing.seller_uid}
+    blocked_sellers = set()
+    if seller_keys:
+        with factory() as session:
+            blocked_sellers = set(session.query(Seller.platform, Seller.seller_uid).filter(
+                Seller.blocked.is_(True), tuple_(Seller.platform, Seller.seller_uid).in_(seller_keys)))
     for listing in listings:
         view = SimpleNamespace(**{col.name: getattr(listing, col.name) for col in Listing.__table__.columns})
+        view.seller_blocked = (listing.platform, listing.seller_uid) in blocked_sellers
+        view.blocked = listing.blocked or view.seller_blocked
         view.image_urls = [f"/media/legacy-listing/{listing.id}/image/{i}" for i, _ in enumerate((listing.image_urls or [])[:32])]
         offers = snapshots.get(listing.id, [])
+        view.catalog_count = sum("sku_listing" in offer for offer in offers)
         eligible = [o for o in offers if (o.get("evaluation") or {}).get("eligible")]
         exact = [o for o in offers if o["price_state"] == "exact"]
         matched_exact = [o for o in exact if o.get("target_match") == "matched"]
@@ -188,14 +213,20 @@ def present_listings(listings, factory, vision_enabled=True):
         view.exact_offer_count = len(matched_exact)
         view.effective_price_cents = cheapest["effective_price_cents"] if cheapest else None
         view.effective_price_source = cheapest["source"] if cheapest else None
-        current_media = [o for o in offers if o.get("evaluation_current") and o.get("target_match") == "matched"]
+        view.value_reason = ("价格或目标规格待确认，暂不计算性价比" if cheapest is None
+            else "尚无有效性价比结果，请检查文本模型设置与任务运行记录")
+        current_media = [o for o in offers if o.get("evaluation_current") and o.get("target_match") != "mismatched"]
         if len(current_media) == 1:
             assessment = current_media[0].get("evaluation") or {}
             view.condition_score = assessment.get("condition_score")
             view.requirement_match = assessment.get("requirement_match")
+            view.requirement_reason = assessment.get("requirement_reason")
             if assessment.get("media") is not None:
                 view.condition_detail = assessment["media"]
+            if not assessment.get("eligible") and assessment.get("reason"):
+                view.value_reason = assessment["reason"]
         elif offers:
+            view.requirement_match, view.requirement_reason = None, None
             view.condition_score = None
             view.condition_detail = {"reason": "请查看当前规格的媒体结果，历史分析不代表新条件"}
         if not eligible:

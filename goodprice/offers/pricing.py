@@ -1,27 +1,59 @@
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from goodprice.offers.types import OfferCandidate, PriceDecision, QuoteInput
+
+_MONEY_LABEL = r"¥?\s*\d[\d,]*(?:\.\d+)?\s*(?:万\s*)?元?"
+_PRICE_BOUNDS = re.compile(rf"(?P<low>{_MONEY_LABEL})\s*(?:[-~–—至]\s*(?P<high>{_MONEY_LABEL})|起)")
 
 
 def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
+def format_yuan(value: float) -> str:
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
 def parse_money_cents(raw: str) -> int:
-    text = str(raw).strip().removeprefix("￥").removeprefix("¥").removesuffix("元").strip()
-    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?", text):
+    text = unicodedata.normalize("NFKC", str(raw)).strip().removeprefix("¥").removesuffix("元").strip()
+    multiplier = 10000 if text.endswith("万") else 1
+    text = text.removesuffix("万").strip()
+    decimals = 6 if multiplier == 10000 else 2
+    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1," + str(decimals) + r"})?", text):
         raise ValueError("价格必须是非负人民币金额，最多两位小数")
     try:
-        cents = Decimal(text.replace(",", "")) * 100
-        if not cents.is_finite() or cents < 0 or cents > 10**12:
+        cents = Decimal(text.replace(",", "")) * multiplier * 100
+        if not cents.is_finite() or cents < 0 or cents > 10**12 or cents != cents.to_integral_value():
             raise ValueError("价格超出支持范围")
         return int(cents)
     except InvalidOperation as exc:
         raise ValueError("无效价格") from exc
+
+
+def parse_price_bounds(raw: str) -> tuple[str, int | None, int | None] | None:
+    match = _PRICE_BOUNDS.search(unicodedata.normalize("NFKC", raw))
+    if match is None:
+        return None
+    label = match[0].strip()
+    low, high = match["low"], match["high"]
+    try:
+        lower = parse_money_cents(low)
+        upper = parse_money_cents(high) if high else None
+        if upper is not None and "万" in high and "万" not in low and "元" not in low:
+            # A trailing unit can apply to both ends, as in 1.2~1.6万元.
+            shared_unit_lower = parse_money_cents(low.strip() + "万")
+            if shared_unit_lower <= upper:
+                lower = shared_unit_lower
+        if upper is not None and lower > upper:
+            return label, None, None
+        return label, lower, upper
+    except ValueError:
+        return label, None, None
 
 
 def offer_fingerprint(offer: OfferCandidate) -> str:

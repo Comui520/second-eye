@@ -1,0 +1,9 @@
+{% include "progress.html" %}
+{% if task_view == 'list' %}
+{% with oob = true %}{% include "task_list.html" %}{% endwith %}
+{% else %}
+{% import "task_detail_parts.html" as parts with context %}
+{{ parts.run_action(oob=true) }}
+{{ parts.overview(oob=true) }}
+{{ parts.recent_results(oob=true) }}
+{% endif %}

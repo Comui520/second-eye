@@ -1,49 +1,100 @@
 {% for item in listings %}
-<div id="listing-{{ item.id }}" data-listing-id="{{ item.id }}" class="bg-white rounded shadow hover:shadow-md transition p-4 flex flex-col">
-  {% if item.image_urls %}
-  <a href="/listings/{{ item.id }}?return_to={{ (return_to or '/listings')|urlencode }}" class="block bg-gray-100 rounded overflow-hidden mb-3 aspect-[3/4]">
-    <img src="{{ item.image_urls[0] }}" class="w-full h-full object-contain" alt="商品图">
-  </a>
-  {% endif %}
-  <a href="/listings/{{ item.id }}?return_to={{ (return_to or '/listings')|urlencode }}" class="font-semibold text-base leading-snug hover:text-blue-600">{{ item.title }}</a>
-  <div class="text-xs text-gray-500 mt-1">{{ ('发布 ' ~ (item.published_at|publication_time) ~ '（北京时间）') if item.published_at else '发布时间未知' }} · 发现 {{ item.first_seen_at.strftime('%m-%d %H:%M') }}</div>
-  <div class="mt-2 flex items-center gap-2 flex-wrap">
-    <span class="text-xl font-bold text-red-600">页面标价 ¥{{ item.price }}</span>
-    {% if item.status == 'gone' %}<span class="px-2 py-0.5 rounded text-xs bg-gray-300 text-gray-700">已下架</span>{% endif %}
-    {% if item.price_confirmed and item.best_of_batch %}<span class="px-2 py-0.5 rounded text-xs bg-amber-100 text-amber-700">本批最优</span>{% endif %}
-    {% if item.condition_score is not none %}
-    <span class="px-2 py-0.5 rounded text-xs {{ 'bg-green-100 text-green-700' if item.condition_score >= 7 else 'bg-yellow-100 text-yellow-700' }}">品相 {{ item.condition_score }}/10</span>
+{% set context_query = (return_to or '/listings')|urlencode %}
+{% set detail_url = '/listings/' ~ item.id ~ '?return_to=' ~ context_query %}
+<article id="listing-{{ item.id }}" data-listing-id="{{ item.id }}" class="listing-card surface">
+  <div class="listing-overview">
+    {% if item.image_urls %}
+    <a href="{{ detail_url }}" class="listing-photo image-frame" tabindex="-1" aria-hidden="true">
+      <span class="image-placeholder"></span>
+      <img src="{{ item.image_urls[0] }}" alt="" width="112" height="112" loading="lazy" data-image-fallback>
+    </a>
+    {% else %}
+    <span class="listing-photo image-frame" aria-hidden="true"><span class="image-placeholder"></span></span>
     {% endif %}
-    {% if item.value_score is not none %}<span class="px-2 py-0.5 rounded text-xs bg-purple-100 text-purple-700">性价比 {{ item.value_score }}/10</span>{% endif %}
-    {% if item.notified_at %}<span class="px-2 py-0.5 rounded text-xs bg-blue-100 text-blue-700">已通知</span>{% endif %}
-    {% if notify_counts.get(item.id, 0) > 1 %}<span class="px-2 py-0.5 rounded text-xs bg-indigo-100 text-indigo-700">已重推</span>{% endif %}
+    <div class="listing-info">
+      <a href="{{ detail_url }}" class="listing-title">{{ item.title }}</a>
+      <p class="listing-meta">
+        <span>{{ ('发布 ' ~ (item.published_at|publication_time)) if item.published_at else '发布时间未知' }}</span>
+        <span>发现 {{ item.first_seen_at.strftime('%m-%d %H:%M') }}</span>
+      </p>
+      <div class="listing-pricing">
+        {% if item.effective_price_cents is not none %}
+        <span class="listing-price is-exact"><small>目标规格{{ '人工报价' if item.effective_price_source == 'manual' else '核实价' }}</small><strong>¥{{ '{:,.2f}'.format(item.effective_price_cents / 100) }}{% if item.exact_offer_count > 1 %} <small>起</small>{% endif %}</strong></span>
+        <span class="listing-price is-reference"><small>搜索标价</small><strong>{{ item.price_label or ('¥' ~ item.price|money) }}</strong></span>
+        {% else %}
+        <span class="listing-price"><small>搜索标价</small><strong>{{ item.price_label or ('¥' ~ item.price|money) }}</strong></span>
+        <span class="tag tag-warning">{{ '目标规格待核验' if item.price_state == 'exact' else '成交价待核实' }}</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if item.status in ('gone', 'unseen') or item.blocked or (item.price_confirmed and item.best_of_batch) or item.condition_score is not none or item.value_score is not none or notify_counts.get(item.id) or (item.seller_risk and item.seller_risk.risk_level) %}
+  <div class="listing-tags">
+    {% if item.status == 'gone' %}<span class="tag">已下架</span>{% endif %}
+    {% if item.status == 'unseen' %}<span class="tag">多轮未见</span>{% endif %}
+    {% if item.blocked %}<span class="tag">{{ '卖家已拉黑' if item.seller_blocked else '商品已拉黑' }}</span>{% endif %}
+    {% if item.price_confirmed and item.best_of_batch %}<span class="tag tag-positive">本批最优</span>{% endif %}
+    {% if item.condition_score is not none %}<span class="tag {{ 'tag-positive' if item.condition_score >= 7 else 'tag-warning' }}">品相 {{ item.condition_score }}/10</span>{% endif %}
+    {% if item.value_score is not none %}<span class="tag tag-positive">性价比 {{ item.value_score }}/10</span>{% endif %}
+    {% if notify_counts.get(item.id) %}<span class="tag">已发送通知</span>{% endif %}
     {% if item.seller_risk and item.seller_risk.risk_level %}
       {% set lv = item.seller_risk.risk_level %}
-      <span class="px-2 py-0.5 rounded text-xs {% if lv == '低' %}bg-green-100 text-green-700{% elif lv == '中' %}bg-yellow-100 text-yellow-700{% elif lv == '高' %}bg-red-100 text-red-700{% else %}bg-gray-200 text-gray-600{% endif %}">风险{{ lv }}</span>
+      <span class="tag {{ {'低': 'tag-positive', '中': 'tag-warning', '高': 'tag-danger'}.get(lv, '') }}">{{ '卖家风险待核实' if lv == '未知' else '卖家风险' ~ lv }}</span>
     {% endif %}
   </div>
-  <p class="text-sm mt-1">
-    {% if item.effective_price_cents is not none %}
-      目标规格{{ '人工报价' if item.effective_price_source == 'manual' else '核实价' }} ¥{{ '%.2f'|format(item.effective_price_cents / 100) }}{% if item.exact_offer_count > 1 %} 起（{{ item.exact_offer_count }}个已核实规格）{% endif %}
-    {% elif item.price_state == 'exact' %}其他规格有核实价，目标规格仍待核验。
-    {% else %}价格待确认，不以标价参与正常排名。{% endif %}
-  </p>
-  {% if item.condition_detail %}
-  <div class="text-sm text-gray-600 mt-1">{{ item.condition_detail.reason }}</div>
   {% endif %}
-  {% if item.variants %}
-  <div class="text-sm text-gray-500 mt-1">规格：{% for v in item.variants %}{{ v.name }} {{ v.price }} 元{% if not loop.last %} · {% endif %}{% endfor %}</div>
+  {% if item.condition_detail and item.condition_detail.reason %}<p class="listing-note">{{ item.condition_detail.reason }}</p>{% endif %}
+  {% if item.catalog_count or item.variants %}
+  <a href="{{ detail_url }}#offer-heading" class="listing-spec-link text-link">{{ item.catalog_count ~ ' 项规格标价' if item.catalog_count else '查看页面规格标价' }}</a>
   {% endif %}
-  <div class="mt-3 pt-3 border-t flex items-center gap-1.5 flex-wrap">
-    <a href="/listings/{{ item.id }}?return_to={{ (return_to or '/listings')|urlencode }}" class="btn btn-sm btn-primary">详情</a>
-    {% if item.blocked %}<span class="px-2 py-0.5 rounded text-xs bg-gray-200 text-gray-600">已拉黑</span>{% endif %}
-    <label class="flex items-center gap-1 text-xs"><input type="checkbox" class="row-check" name="ids" value="{{ item.id }}"> 选</label>
-    <form method="post" action="/listings/{{ item.id }}/block?return_to={{ (return_to or '/listings')|urlencode }}" class="inline"><button class="btn btn-sm btn-outline-red">拉黑商品</button></form>
-    {% if item.seller_uid %}<form method="post" action="/listings/{{ item.id }}/block-seller?return_to={{ (return_to or '/listings')|urlencode }}" class="inline"><button class="btn btn-sm btn-outline-orange">拉黑卖家</button></form>{% endif %}
-    {% if item.blocked %}<form method="post" action="/listings/{{ item.id }}/unblock?return_to={{ (return_to or '/listings')|urlencode }}" class="inline"><button class="btn btn-sm btn-outline">恢复</button></form>{% endif %}
-    <form method="post" action="/listings/{{ item.id }}/delete?return_to={{ (return_to or '/listings')|urlencode }}" class="inline" onsubmit="return confirm('确认删除该商品？')"><button class="btn btn-sm btn-outline">删除</button></form>
+  <div class="listing-actions">
+    <label class="listing-select"><input type="checkbox" class="row-check" name="ids" value="{{ item.id }}" form="listing-bulk-form" aria-label="选择{{ item.title }}"></label>
+    <div class="listing-secondary-actions">
+      {% if item.seller_blocked %}
+      <form data-action-form method="post" action="/listings/{{ item.id }}/unblock-seller?return_to={{ context_query }}" onsubmit="return confirm('解除这个卖家的拉黑并恢复该卖家的商品？')"><button class="btn btn-sm btn-quiet">解除卖家拉黑</button></form>
+      {% elif item.blocked %}
+      <form data-action-form method="post" action="/listings/{{ item.id }}/unblock?return_to={{ context_query }}"><button class="btn btn-sm btn-quiet">解除商品拉黑</button></form>
+      {% else %}
+      <form data-action-form method="post" action="/listings/{{ item.id }}/block?return_to={{ context_query }}"><button class="btn btn-sm btn-quiet">拉黑商品</button></form>
+      {% endif %}
+      {% if item.seller_uid and not item.seller_blocked %}<form data-action-form method="post" action="/listings/{{ item.id }}/block-seller?return_to={{ context_query }}" onsubmit="return confirm('拉黑该卖家并隐藏该卖家的全部商品？')"><button class="btn btn-sm btn-quiet">拉黑卖家</button></form>{% endif %}
+      <form data-action-form method="post" action="/listings/{{ item.id }}/delete?return_to={{ context_query }}" onsubmit="return confirm('确认删除该商品？')"><button class="btn btn-sm btn-quiet btn-quiet-danger">删除</button></form>
+    </div>
+    <a href="{{ detail_url }}" class="btn btn-sm btn-primary">详情 <span aria-hidden="true">→</span></a>
   </div>
-</div>
+</article>
 {% else %}
-<div class="text-gray-500 col-span-full">还没有命中商品。</div>
+{% if request.url.path != '/listings/more' %}
+  {% set has_filters = show != 'all' or budget != 'all' or price_state != 'all' or published_within %}
+  {% set searching = task_id in running_ids if task_id else running_ids %}
+  {% set waiting = task_id in queued_ids if task_id else queued_ids %}
+  <section class="empty-state" aria-labelledby="listing-empty-title">
+    <span class="empty-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.25 15.25 4 4"/></svg>
+    </span>
+    {% if not tasks %}
+    <h2 id="listing-empty-title">还没有监控任务</h2>
+    <p>新建任务并运行首轮搜索，收录的商品会显示在这里。</p>
+    <div class="empty-actions"><a href="/tasks#new-task" class="btn btn-primary">新建监控</a></div>
+    {% else %}
+    <h2 id="listing-empty-title">{{ '当前条件下没有商品' if has_filters else '尚无收录商品' }}</h2>
+    {% if verification_pending and (searching or waiting) %}
+    <p>闲鱼验证通过后，监控任务会继续执行。</p>
+    {% elif searching %}
+    <p>监控任务正在运行。商品收录后，列表会更新。可以先去查看任务进度。</p>
+    {% elif waiting %}
+    <p>监控任务正在等待执行。可进入任务查看排队状态。</p>
+    {% elif has_filters %}
+    <p>先查看任务的运行记录，确认搜索是否完成。也可以放宽预算、商品状态、价格状态和发布时间筛选。</p>
+    {% else %}
+    <p>查看任务的运行记录，了解是否完成搜索，以及搜索和筛选各留下了多少商品。</p>
+    {% endif %}
+    <div class="empty-actions">
+      <a href="{{ '/tasks/' ~ task_id ~ '#progress-area' if task_id else '/tasks' }}" class="btn btn-primary">{{ '查看任务运行记录' if task_id else '查看监控任务' }}</a>
+      {% if has_filters %}<a href="/listings?{% if task_id %}task_id={{ task_id }}&amp;{% endif %}budget=all&amp;show=all" class="btn btn-outline">{{ '查看此任务的全部商品' if task_id else '查看全部商品' }}</a>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+{% endif %}
 {% endfor %}

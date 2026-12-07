@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from goodprice.crawler.base import ListingData, ListingDetail
+from goodprice.crawler.base import CrawlerAuthError, ListingData, ListingDetail
 from goodprice.execution.model_provider import ModelProvider
 from goodprice.execution.pipeline import build_pipeline
 from goodprice.models import Listing, TaskRun
@@ -64,6 +64,75 @@ def test_real_stage_graph_reaches_verified_price_without_network_or_models(sessi
         controller.stop(2)
 
 
+def test_failed_detail_refresh_keeps_the_last_observed_sku_catalog(session_factory, base_settings):
+    from goodprice.models import WorkItem
+
+    class ExpiredLogin(Adapter):
+        def fetch_detail(self, url):
+            raise CrawlerAuthError("闲鱼登录已失效")
+
+    current = [datetime.now(timezone.utc).timestamp()]
+    task = TaskService(session_factory).create_task({"keyword": "fixture"})
+    with session_factory() as session:
+        listing = Listing(platform="xianyu", external_id="sku", task_id=task.id, title="组合商品", price=10, url="x")
+        session.add(listing)
+        session.commit()
+    pipeline = OfferPipeline(session_factory)
+    now = datetime.fromtimestamp(current[0], timezone.utc)
+    pipeline.evaluate_listing(listing.id, task.id, [OfferCandidate("sku:1", {"套餐": "标准"}, claims=(
+        PriceClaim("sku", "exact", "100", now, "pc-detail:sku:1", amount_cents=10000),))], now)
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=ExpiredLogin().session, notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        run_id = controller.submit_reanalysis(listing.id)
+        pump(controller, current)
+        with session_factory() as session:
+            assert session.get(TaskRun, run_id).state == "failed"
+            failed = session.query(WorkItem).filter_by(run_id=run_id, state="failed").one()
+            assert failed.output["error"]["code"] == "xianyu-login"
+        snapshot = pipeline.snapshot(listing.id, now)
+        assert snapshot[0]["sku_listing"]["amount_cents"] == 10000
+    finally:
+        controller.stop(2)
+
+
+@pytest.mark.parametrize("error_class, explanation", [
+    ("CrawlerAuthError", "重新登录"),
+    ("CrawlerLoginRequiredError", "扫码"),
+])
+def test_search_access_error_is_actionable_and_stops_current_run(session_factory, base_settings,
+                                                                error_class, explanation):
+    from goodprice.crawler import base
+    from goodprice.models import WatchTask, WorkItem
+
+    class Denied(Adapter):
+        calls = 0
+
+        def search(self, *args, **kwargs):
+            self.calls += 1
+            raise getattr(base, error_class)("private response body and cookie")
+
+    task = TaskService(session_factory).create_task({"keyword": "fixture"})
+    adapter = Denied()
+    current = [datetime.now(timezone.utc).timestamp()]
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=adapter.session, notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        run_id = controller.submit(task.id)
+        pump(controller, current)
+        with session_factory() as session:
+            assert adapter.calls == 1
+            assert session.query(Listing).count() == 0
+            assert session.get(TaskRun, run_id).state == "failed"
+            work = session.query(WorkItem).one()
+            assert explanation in work.output["error"]["message"]
+            message = session.get(WatchTask, task.id).last_error
+            assert "闲鱼搜索失败" in message and explanation in message
+            assert "private response" not in message + str(work.output)
+    finally:
+        controller.stop(2)
+
+
 def test_overflow_candidates_resume_instead_of_repeating_first_slice(session_factory, base_settings):
     task = TaskService(session_factory).create_task({"keyword": "fixture"})
     settings = base_settings.model_copy(update={"execution_run_details": 2})
@@ -97,6 +166,115 @@ class Provider(ModelProvider):
     def value(self, items, settings, fallback=False):
         self.value_calls += 1
         return {"scores": {item["external_id"]: 8 for item in items}, "best": items[0]["external_id"]}
+
+
+@pytest.mark.parametrize("target", ["", "256GB"])
+def test_pending_price_analysis_survives_aggregation_and_presentation(session_factory, base_settings, target):
+    from goodprice.crawler.parser import parse_detail_html
+    from goodprice.services.offer_pipeline import present_listings
+
+    class Inquiry(Adapter):
+        def fetch_detail(self, url):
+            return parse_detail_html('''<main data-item-detail>
+                <span data-item-price>1</span><span class="desc--x">价格私聊，屏幕完好</span></main>''')
+
+    task = TaskService(session_factory).create_task({"keyword": "camera", "target_variant": target,
+        "condition_requirement": "屏幕完好"})
+    adapter, provider = Inquiry(), Provider()
+    current = [datetime.now(timezone.utc).timestamp()]
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=lambda: adapter.session(), provider=provider, notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        controller.submit(task.id)
+        pump(controller, current)
+        assert provider.requirement_calls == 1
+        assert provider.value_calls == 0
+        with session_factory() as session:
+            listing = session.query(Listing).one()
+        view = present_listings([listing], session_factory)[0]
+        assert view.requirement_match is True
+        assert view.requirement_reason == "offline verified"
+        assert view.value_score is None and not view.price_confirmed
+    finally:
+        controller.stop(2)
+
+
+@pytest.mark.parametrize("requirement, expected", [("", "未设置需求，无需匹配"), ("屏幕完好", "未配置可用的文本模型")])
+def test_missing_analysis_prerequisites_have_specific_visible_reasons(session_factory, base_settings, requirement, expected):
+    from goodprice.services.offer_pipeline import present_listings
+
+    task = TaskService(session_factory).create_task({"keyword": "fixture", "condition_requirement": requirement})
+    adapter = Adapter()
+    current = [datetime.now(timezone.utc).timestamp()]
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=lambda: adapter.session(), notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        controller.submit(task.id)
+        pump(controller, current)
+        with session_factory() as session:
+            listing = session.query(Listing).one()
+        view = present_listings([listing], session_factory)[0]
+        assert expected in (view.requirement_reason or "")
+        assert "视觉模型" in view.condition_detail["error"]
+    finally:
+        controller.stop(2)
+
+
+def test_failed_model_stage_keeps_safe_actionable_reason(session_factory, base_settings):
+    import httpx
+
+    from goodprice.models import WatchTask, WorkItem
+    from goodprice.services.offer_pipeline import present_listings
+
+    class Rejected(Provider):
+        def requirement(self, data, settings, fallback=False):
+            request = httpx.Request("POST", "https://private.example/model")
+            raise httpx.HTTPStatusError("secret-api-key-in-provider-message", request=request,
+                response=httpx.Response(403, request=request))
+
+    task = TaskService(session_factory).create_task({"keyword": "fixture", "condition_requirement": "screen"})
+    adapter = Adapter()
+    current = [datetime.now(timezone.utc).timestamp()]
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=lambda: adapter.session(), provider=Rejected(), notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        controller.submit(task.id)
+        pump(controller, current)
+        with session_factory() as session:
+            listing = session.query(Listing).one()
+            work = session.query(WorkItem).filter_by(state="failed").one()
+            saved_task = session.get(WatchTask, task.id)
+        assert "403" in work.output["error"]["message"]
+        assert "403" in saved_task.last_error
+        view = present_listings([listing], session_factory)[0]
+        assert "403" in view.requirement_reason
+        assert "secret-api-key" not in str(work.output) + view.requirement_reason + saved_task.last_error
+    finally:
+        controller.stop(2)
+
+
+def test_exact_price_with_uncertain_target_still_analyzes_requirements(session_factory, base_settings):
+    from goodprice.services.offer_pipeline import present_listings
+
+    task = TaskService(session_factory).create_task({"keyword": "fixture", "target_variant": "256GB",
+        "condition_requirement": "screen intact"})
+    adapter, provider = Adapter(), Provider()
+    current = [datetime.now(timezone.utc).timestamp()]
+    controller = build_pipeline(session_factory, SettingsService(session_factory, base_settings),
+        adapter_factory=lambda: adapter.session(), provider=provider, notifier_factory=lambda: {}, clock=lambda: current[0])
+    try:
+        controller.submit(task.id)
+        pump(controller, current)
+        assert provider.requirement_calls == 1
+        assert provider.value_calls == 0
+        with session_factory() as session:
+            listing = session.query(Listing).one()
+        view = present_listings([listing], session_factory)[0]
+        assert view.requirement_match is True
+        assert view.requirement_reason == "offline verified"
+        assert not view.price_confirmed
+    finally:
+        controller.stop(2)
 
 
 def test_completed_model_steps_reuse_content_cache_on_next_run(session_factory, base_settings):

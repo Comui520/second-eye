@@ -42,33 +42,25 @@ else
   export ENABLE_NOVNC=0
 fi
 
+build_flag=--build
 if [ "$no_build" -eq 1 ]; then
-  docker compose up -d
-else
-  docker compose up -d --build
+  build_flag=--no-build
+elif [ "$login" -eq 1 ]; then
+  export SECOND_EYE_IMAGE=second-eye:chrome-verification
+  export SECOND_EYE_BUILD_TARGET=chrome-verification
 fi
+docker compose up -d "$build_flag"
 
-# Compose reads project variables from the shell first, then .env. Mirror that lookup for
-# the printed login URL without sourcing .env as shell code.
-novnc_port="${NOVNC_PORT:-}"
-if [ -z "$novnc_port" ] && [ -f .env ]; then
-  novnc_port="$(awk '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*NOVNC_PORT[[:space:]]*=/ {
-      value = $0
-      sub(/^[^=]*=/, "", value)
-      sub(/[[:space:]]+#.*/, "", value)
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-      gsub(/^["\047]|["\047]$/, "", value)
-    }
-    END { print value }
-  ' .env)"
-fi
-novnc_port="${novnc_port:-16080}"
+browser_address() {
+  binding="$(docker compose port second-eye "$1")" || return
+  printf '%s\n' "$binding" | sed -e 's/^0\.0\.0\.0:/127.0.0.1:/' -e 's/^\[::\]:/[::1]:/'
+}
 
-echo "second-eye 已启动：http://127.0.0.1:18000"
+app_address="$(browser_address 8000)"
+echo "second-eye 已启动：http://$app_address"
 if [ "$login" -eq 1 ]; then
-  echo "登录模式已启用 noVNC：http://<主机IP>:$novnc_port/vnc.html"
+  novnc_address="$(browser_address 6080)"
+  echo "登录模式已启用 noVNC：http://$novnc_address/vnc.html"
   echo "登录完成后请重新执行：$0（关闭 noVNC）"
 else
   echo "普通运行模式：noVNC 已关闭。需要登录时执行 $0 --login"

@@ -20,7 +20,7 @@ if ($MediaToolsRoot) {
             throw "MediaToolsRoot must contain bin\$tool and its required DLLs."
         }
     }
-    if (-not (Get-ChildItem -LiteralPath $MediaToolsRoot -File | Where-Object { $_.Name -match 'LICENSE|COPYING' })) {
+    if (-not (Get-ChildItem -LiteralPath $MediaToolsRoot -File -Recurse | Where-Object { $_.Name -match 'LICENSE|COPYING' })) {
         throw 'MediaToolsRoot must include the redistributed FFmpeg license.'
     }
 }
@@ -50,6 +50,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read the project version.' }
     $version = ($version | Select-Object -Last 1).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unsupported version $version" }
+    if (-not $MediaToolsRoot) {
+        $MediaToolsRoot = Join-Path $projectRoot 'build\windows-media-tools'
+        Write-Host 'Preparing pinned FFmpeg/ffprobe for the Windows distribution...'
+        & $uv run --locked --extra jev --python 3.11 python -m goodprice.media.tools `
+            --platform windows-x86_64 --destination $MediaToolsRoot `
+            --cache (Join-Path $projectRoot 'build\media-downloads')
+        if ($LASTEXITCODE -ne 0) { throw 'Verified FFmpeg/ffprobe preparation failed; no image-only package will be produced.' }
+    }
+    $MediaToolsRoot = (Resolve-Path -LiteralPath $MediaToolsRoot).Path
     if (-not $BrowserRoot) {
         $BrowserRoot = Join-Path $projectRoot 'build\windows-browser'
         New-Item -ItemType Directory -Path $BrowserRoot -Force | Out-Null
@@ -88,6 +97,8 @@ try {
                 if (Test-Path -LiteralPath $reportPath) { Get-Content -LiteralPath $reportPath | Write-Host }
                 throw "Frozen executable smoke test failed with exit code $($smoke.ExitCode)."
             }
+            $report = Get-Content -LiteralPath (Join-Path $smokeRoot 'smoke-result.json') -Raw | ConvertFrom-Json
+            if (-not $report.ffmpeg_available) { throw 'Frozen distribution is missing working FFmpeg/ffprobe.' }
         } finally {
             $env:PATH = $savedPath
         }

@@ -1,0 +1,46 @@
+{% set values = form_data if form_data is defined else edit_task %}
+<form method="post" action="{{ '/tasks/' ~ edit_task.id ~ '/edit' if edit_task else '/tasks' }}" class="task-form"{% if form_error %} aria-describedby="task-form-error"{% endif %}>
+  {% if form_error %}<p id="task-form-error" class="task-form-error" role="alert" tabindex="-1" autofocus>{{ form_error }}。修改后可重新提交。</p>{% endif %}
+  <div class="task-fields">
+    <label class="task-field">关键词
+      <input name="keyword" required placeholder="如 iPhone 13" value="{{ values.keyword if values else '' }}">
+    </label>
+    <label class="task-field">价格下限（元）
+      <input name="min_price" type="number" step="0.01" min="0" placeholder="留空不限" value="{{ values.min_price or '' if values else '' }}">
+    </label>
+    <label class="task-field">价格上限（元）
+      <input name="max_price" type="number" step="0.01" min="0" placeholder="留空不限" value="{{ values.max_price or '' if values else '' }}">
+    </label>
+  </div>
+  <details class="task-advanced"{% if edit_task or form_error %} open{% endif %}>
+    <summary>型号、排除词与其他搜索条件</summary>
+    <div class="task-fields">
+      <label class="task-field">备注名
+        <input name="name" value="{{ values.name or '' if values else '' }}" placeholder="可选">
+      </label>
+      <label class="task-field">目标型号或容量
+        <input name="target_variant" value="{{ values.target_variant if values else '' }}" placeholder="如 iPhone 13 / 256GB">
+      </label>
+      <label class="task-field">排除词（空格分隔）
+        <input name="exclude_words" value="{{ values.exclude_words if values else '' }}" placeholder="如 配件 维修">
+      </label>
+      <label class="task-field">搜索间隔（分钟）
+        <input name="interval_minutes" type="number" min="1" value="{{ values.interval_minutes if values else default_interval_minutes }}">
+      </label>
+      <label class="task-field">最低品相分（0–10）
+        <input name="min_condition_score" type="number" min="0" max="10" value="{{ values.min_condition_score if values else 0 }}">
+      </label>
+      <label class="task-field task-field-wide">购买要求
+        <textarea name="condition_requirement" rows="2" data-autosize placeholder="如 屏幕完好、电池健康">{{ values.condition_requirement if values else '' }}</textarea>
+      </label>
+    </div>
+    <div class="task-checks">
+      <label><input type="checkbox" name="fetch_detail" value="1"{% if not values or values.fetch_detail %} checked{% endif %}> 读取商品详情</label>
+      <label><input type="checkbox" name="notify_pending_price" value="1"{% if values and values.notify_pending_price %} checked{% endif %}> 单独提醒待核价商品</label>
+    </div>
+  </details>
+  <div class="task-form-actions">
+    <label><input type="checkbox" name="enabled" value="1"{% if not values or values.enabled %} checked{% endif %}> 启用任务（可定时搜索与手动执行）</label>
+    <button class="btn btn-primary">{{ '保存任务' if edit_task else '创建任务' }}</button>
+  </div>
+</form>

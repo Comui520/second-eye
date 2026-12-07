@@ -7,7 +7,11 @@ from email.utils import parsedate_to_datetime
 
 from sqlalchemy.exc import OperationalError
 
+from goodprice.crawler.base import CrawlerAuthError, CrawlerBrowserError
+from goodprice.execution.diagnostics import public_failure
+from goodprice.execution.store import OPEN_RUN
 from goodprice.execution.types import Stage
+from goodprice.execution.verification import VerificationPending
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +49,16 @@ class Coordinator:
 
     def running_ids(self):
         from goodprice.models import TaskRun
+        if self.store.verification() is not None:
+            return set()
         with self.store.factory() as session:
             return {r[0] for r in session.query(TaskRun.task_id).filter_by(state="active")}
 
     def queued_ids(self):
         from goodprice.models import TaskRun
+        states = OPEN_RUN if self.store.verification() is not None else ("queued", "waiting_capacity")
         with self.store.factory() as session:
-            return [r[0] for r in session.query(TaskRun.task_id).filter(
-                TaskRun.state.in_(("queued", "waiting_capacity"))).order_by(TaskRun.id)]
+            return [r[0] for r in session.query(TaskRun.task_id).filter(TaskRun.state.in_(states)).order_by(TaskRun.id)]
 
     def wake(self):
         self._wake.set()
@@ -134,6 +140,11 @@ class Coordinator:
                 continue
             try:
                 result = future.result()
+            except VerificationPending:
+                del self._futures[future]
+                # A queued job can reach its worker just as the login window detects a challenge.
+                self.store.wait(item, now, 0)
+                continue
             except Exception as exc:
                 del self._futures[future]
                 # Never log worker response bodies, URLs or credentials.
@@ -143,7 +154,8 @@ class Coordinator:
                     provider = item.payload.get("provider_gate")
                     self.store.postpone_gate("provider:" + provider if provider else "model", now.timestamp() + delay)
                 hook = getattr(getattr(self, "pipeline", None), "failed", None)
-                self.store.fail(item, now, delay_seconds=delay, apply=hook)
+                self.store.fail(item, now, terminal=isinstance(exc, (CrawlerAuthError, CrawlerBrowserError)),
+                                delay_seconds=delay, apply=hook, error=public_failure(exc, item.stage))
                 self.store.finish_run(item.token.run_id, now)
                 continue
             try:
@@ -154,11 +166,15 @@ class Coordinator:
                 return
             except Exception as exc:
                 logger.warning("结果写入失败 (%s)", type(exc).__name__)
-                self.store.fail(item, now, terminal=True)
+                self.store.fail(item, now, terminal=True,
+                    apply=getattr(getattr(self, "pipeline", None), "failed", None), error=public_failure(exc, item.stage))
             del self._futures[future]
             self.store.materialize(now)
             self.store.finish_run(item.token.run_id, now)
+        self.store.persist_verification()
         self.store.recover(now)
+        if self.store.verification() is not None:
+            return
         self.store.materialize(now)
         pipeline = getattr(self, "pipeline", None)
         if pipeline:

@@ -1,96 +1,34 @@
 {% extends "base.html" %}
-{% block title %}任务详情 - 闲鱼盯价助手{% endblock %}
+{% import "task_detail_parts.html" as parts with context %}
+{% block title %}{{ task.keyword }} - 闲鱼盯价助手{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks.css"><script src="/static/tasks.js" defer></script>{% endblock %}
+{% block page_title %}{{ task.keyword }}{% endblock %}
+{% block page_description %}<a class="text-link task-back" href="/tasks">← 返回监控任务</a>{% endblock %}
+{% block page_actions %}{{ parts.run_action() }}{% endblock %}
 {% block content %}
-<div class="mb-4 flex items-center gap-3">
-  <a href="/tasks" class="text-gray-600">← 返回任务列表</a>
-  <h2 class="text-lg font-semibold">任务 #{{ task.id }}：{{ task.keyword }}</h2>
-  {% if task.id in running_ids %}<span class="px-2 py-1 rounded text-xs bg-blue-100 text-blue-700">运行中</span>{% endif %}
-  {% if task.id in queued_ids %}<span class="px-2 py-1 rounded text-xs bg-yellow-100 text-yellow-700">排队中</span>{% endif %}
-  <span class="px-2 py-1 rounded text-xs {{ 'bg-green-100 text-green-700' if task.enabled else 'bg-gray-200 text-gray-600' }}">{{ '启用' if task.enabled else '停用' }}</span>
-</div>
+<div class="task-stack">
+  {% if task_notice %}<p class="task-callout task-notice" role="status">{{ task_notice }}</p>{% endif %}
+  {{ parts.overview() }}
+  {% if not has_account and not failure and not verification_pending %}
+  <section class="task-callout" aria-label="闲鱼登录">
+    <div><strong>执行搜索前先登录闲鱼</strong><p>在设置中扫码并保存登录状态。</p></div>
+    <a class="btn btn-outline" href="/settings#account">前往登录</a>
+  </section>
+  {% endif %}
 
-<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-  <div class="bg-white rounded shadow p-3"><div class="text-sm text-gray-500">命中商品</div><div class="text-xl font-bold">{{ stats.listings }}</div></div>
-  <div class="bg-white rounded shadow p-3"><div class="text-sm text-gray-500">通知记录</div><div class="text-xl font-bold">{{ stats.notifications }}</div></div>
-  <div class="bg-white rounded shadow p-3"><div class="text-sm text-gray-500">运行次数</div><div class="text-xl font-bold">{{ task.last_run_count }}</div></div>
-  <div class="bg-white rounded shadow p-3"><div class="text-sm text-gray-500">上次运行</div><div class="text-xl font-bold">{{ task.last_run_at.strftime('%m-%d %H:%M') if task.last_run_at else '—' }}</div></div>
-</div>
+  <div id="progress-area" aria-live="polite">{% include "progress.html" %}</div>
+  {% include "task_poller.html" %}
 
-{% if task.last_error %}
-<div class="bg-red-50 text-red-700 rounded shadow px-4 py-3 mb-6">最近错误：{{ task.last_error }}</div>
-{% endif %}
+  <section class="surface task-section" aria-labelledby="task-parameters">
+    <header class="task-section-heading"><h2 id="task-parameters">任务参数</h2></header>
+    {% with edit_task = task %}{% include "task_form.html" %}{% endwith %}
+  </section>
 
-<div class="bg-white rounded shadow p-4 mb-6">
-  <h3 class="font-semibold mb-3">任务参数</h3>
-  <form method="post" action="/tasks/{{ task.id }}/edit" class="grid grid-cols-2 md:grid-cols-3 gap-3">
-    <div class="md:col-span-3">
-      <label class="block text-sm text-gray-600 mb-1">关键词:</label>
-      <input name="keyword" required value="{{ task.keyword }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">最高价（留空不限）:</label>
-      <input name="max_price" type="number" step="0.01" min="0" value="{{ task.max_price or '' }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">价格下限（过滤超低价配件）:</label>
-      <input name="min_price" type="number" step="0.01" min="0" value="{{ task.min_price or '' }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">排除词（空格分隔）:</label>
-      <input name="exclude_words" value="{{ task.exclude_words }}" placeholder="如 配件 遮光罩 镜头盖" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">最低品相分（0-10）:</label>
-      <input name="min_condition_score" type="number" min="0" max="10" value="{{ task.min_condition_score }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">间隔分钟:</label>
-      <input name="interval_minutes" type="number" min="1" value="{{ task.interval_minutes }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div>
-      <label class="block text-sm text-gray-600 mb-1">备注名（可选）:</label>
-      <input name="name" value="{{ task.name }}" class="w-full border rounded px-3 py-2">
-    </div>
-    <div class="md:col-span-2">
-      <label class="block text-sm text-gray-600 mb-1">目标型号／容量（可选）:</label>
-      <input name="target_variant" value="{{ task.target_variant }}" placeholder="如 iPhone 15 / 256GB" class="w-full border rounded px-3 py-2">
-      <label class="text-sm"><input type="checkbox" name="notify_pending_price" value="1" {{ 'checked' if task.notify_pending_price }}> 单独提醒价格待确认商品（不参与正常排名）</label>
-       <label class="block text-sm text-gray-600 mb-1">需求:</label>
-       <textarea name="condition_requirement" rows="2" data-autosize placeholder="如 屏幕完好、电池健康" class="w-full border rounded px-3 py-2 resize-y">{{ task.condition_requirement }}</textarea>
-    </div>
-    <div class="md:col-span-3 flex items-center gap-6">
-      <label class="flex items-center gap-2"><input type="checkbox" name="enabled" value="1" {{ 'checked' if task.enabled }}> 启用</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="fetch_detail" value="1" {{ 'checked' if task.fetch_detail }}> 抓详情描述</label>
-      <button class="btn btn-primary">保存参数</button>
-    </div>
-  </form>
-</div>
+  {{ parts.recent_results() }}
 
-<div class="bg-white rounded shadow p-4">
-  <div class="flex items-center justify-between mb-3">
-    <h3 class="font-semibold">最近命中</h3>
-    <a href="/listings?task_id={{ task.id }}" class="text-blue-600 text-sm">查看全部 →</a>
+  <div class="task-row-actions">
+    <form method="post" action="/tasks/{{ task.id }}/toggle"><input type="hidden" name="view" value="detail"><button class="btn btn-outline">{{ '停用任务' if task.enabled else '启用任务' }}</button></form>
+    <form method="post" action="/tasks/{{ task.id }}/delete" onsubmit="return confirm('确认删除该任务？')"><button class="btn btn-outline-red">删除任务</button></form>
   </div>
-  <ul class="divide-y">
-    {% for item in recent %}
-    <li class="py-2 flex items-center gap-3 text-sm">
-      <a href="/listings/{{ item.id }}" class="flex-1 truncate hover:text-blue-600">{{ item.title }}</a>
-      <span class="text-red-600 font-medium">¥{{ item.price }}</span>
-      {% if item.status == 'gone' %}<span class="px-1.5 py-0.5 rounded text-xs bg-gray-300 text-gray-700">已下架</span>{% endif %}
-      <span class="px-1.5 py-0.5 rounded text-xs bg-purple-100 text-purple-700">分 {{ item.satisfaction|round(1) }}</span>
-    </li>
-    {% else %}
-    <li class="py-2 text-gray-500">还没有命中商品。</li>
-    {% endfor %}
-  </ul>
-</div>
-
-<div class="mt-6 flex items-center gap-3">
-  <form method="post" action="/tasks/{{ task.id }}/run" class="inline">
-    {% if task.id in running_ids %}<button disabled class="btn btn-outline opacity-50">执行中...</button>
-    {% else %}<button class="btn btn-outline-blue">立即执行</button>{% endif %}
-  </form>
-  <form method="post" action="/tasks/{{ task.id }}/toggle" class="inline"><button class="btn btn-outline">{{ '停用' if task.enabled else '启用' }}</button></form>
-  <form method="post" action="/tasks/{{ task.id }}/delete" class="inline" onsubmit="return confirm('确认删除该任务？')"><button class="btn btn-outline-red">删除任务</button></form>
 </div>
 {% endblock %}

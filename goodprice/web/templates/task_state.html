@@ -1,0 +1,6 @@
+{% if not task.enabled %}<span class="task-state">已停用</span>
+{% elif verification_pending and (task.id in reanalyzing_ids or task.id in running_ids or task.id in queued_ids) %}<span class="task-state is-active">等待闲鱼验证</span>
+{% elif task.id in reanalyzing_ids %}<span class="task-state is-active">{{ '重新分析商品中' if task.id in running_ids else '重新分析排队中' }}</span>
+{% elif task.id in running_ids %}<span class="task-state is-active">运行中</span>
+{% elif task.id in queued_ids %}<span class="task-state is-active">排队中</span>
+{% else %}<span class="task-state">已启用</span>{% endif %}

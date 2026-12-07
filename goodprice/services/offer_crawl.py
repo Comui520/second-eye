@@ -84,11 +84,6 @@ class OfferCrawlRunner:
             ids = self.pipeline.evaluate_listing(listing_id, task_id, candidates, now, expected_version=task.version)
             with self.factory() as session:
                 records = [session.get(OfferEvaluationRecord, i) for i in ids]
-                potential = any(r.payload["state"] == "exact" and r.payload["match"] == "matched"
-                                and r.payload["amount_cents"] is not None
-                                and r.payload["amount_cents"] >= round(task.min_price * 100)
-                                and (not task.max_price or r.payload["amount_cents"] <= round(task.max_price * 100))
-                                for r in records)
                 analysis_price = next((r.payload["amount_cents"] / 100 for r in records
                     if r.payload["state"] == "exact" and r.payload["match"] == "matched"), None)
                 for candidate, record in zip(candidates, records, strict=False):
@@ -115,7 +110,7 @@ class OfferCrawlRunner:
                     changed = True
                 if needs_backfill:
                     changed = False
-            if (potential or self.crawl.media_service) and (changed or needs_backfill or self.crawl.media_service):
+            if task.fetch_detail and (changed or needs_backfill or self.crawl.media_service):
                 with self.factory() as session:
                     listing = session.get(Listing, listing_id)
                     previous_media = (listing.condition_detail or {}).get("media_cache_key")
@@ -278,7 +273,7 @@ class OfferCrawlRunner:
             potential = any(session.get(OfferEvaluationRecord, i).payload["state"] == "exact" for i in ids)
             analysis_price = next((session.get(OfferEvaluationRecord, i).payload["amount_cents"] / 100
                                   for i in ids if session.get(OfferEvaluationRecord, i).payload["state"] == "exact"), None)
-            if (potential or self.crawl.media_service) and self.crawl._requirement_pass(session, listing, task):
+            if task.fetch_detail and self.crawl._requirement_pass(session, listing, task):
                 if len(candidates) == 1:
                     self.crawl._condition_analysis(session, listing, task, price=analysis_price, offer=candidates[0], force=True)
                 else:

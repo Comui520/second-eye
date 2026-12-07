@@ -1,561 +1,238 @@
 {% extends "base.html" %}
 {% block title %}设置 - 闲鱼盯价助手{% endblock %}
-{% block content %}
-<div class="max-w-4xl mx-auto space-y-6">
-  <nav aria-label="设置分类" class="flex flex-wrap gap-3 text-sm">
-    <a href="#account">账号与抓取</a><a href="#models">模型与判断</a><a href="#notifications">通知渠道</a>
-    <a href="#resources">运行资源</a><a href="#media">媒体证据</a><a href="#deployment">部署信息</a>
-  </nav>
-  {% if settings_error %}<p role="alert" class="border border-red-300 text-red-700 rounded p-3">{{ settings_error }}</p>{% endif %}
+{% block styles %}
+<link rel="stylesheet" href="/static/settings.css">
+<script src="/static/settings.js" defer></script>
+{% endblock %}
 
-  <!-- 顶部：闲鱼免 F12 一键扫码登录独立卡片 -->
-  <div id="account" class="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-    <div class="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-      <div>
-        <h2 class="text-base font-semibold text-gray-800">闲鱼账号快捷登录</h2>
-        <p class="text-xs text-gray-500 mt-0.5">免打开 F12 开发者工具，通过远程浏览器窗口登录并捕获 Cookie</p>
-      </div>
-      <div>
-        {% if settings.xianyu_cookie %}
-          <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200">
-            ● Cookie 已就绪 ({{ settings.xianyu_cookie|length }} 字符)
-          </span>
-        {% else %}
-          <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200">
-            ○ 未配置 Cookie
-          </span>
-        {% endif %}
-      </div>
-    </div>
-    <div class="bg-gray-50 rounded-lg p-4 border border-gray-100 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="text-sm font-medium text-gray-800">一键扫码登录</div>
-        <div class="text-xs text-gray-500 mt-0.5">本地启动会打开浏览器窗口；Docker 请先用登录模式开启 noVNC。扫码或用账号密码登录后自动保存，若未自动识别可点「登录完成」按钮。</div>
-      </div>
-      <form method="post" action="/settings/login" class="inline">
-        <button class="btn btn-green shadow-sm text-sm px-4 py-2">打开浏览器窗口一键登录</button>
-      </form>
-    </div>
-    {% if login_remote and not login_browser_accessible %}
-    <div class="bg-yellow-50 text-yellow-800 rounded px-3 py-2 text-sm mt-3 border border-yellow-200">
-      当前通过 Docker 运行，容器浏览器无法直接弹到 Windows 桌面或其它宿主机桌面。Windows 本机可执行 <code>scripts\start-docker.ps1 -Login</code>；Linux/NAS 可执行 <code>scripts/start-docker.sh --login</code>，脚本会临时开启带密码的 noVNC。登录完成后再次执行普通启动命令关闭 noVNC。
-    </div>
-    {% endif %}
-    {% include "login_status.html" %}
+{% macro form_error(section, action="save") %}
+  {% if settings_feedback.section == section and settings_feedback.action == action %}
+  <div class="settings-feedback" role="alert" tabindex="-1" data-settings-error="{{ section }}" data-action="{{ action }}">
+    <strong>{{ '配置未应用' if action == 'profile' else '设置未保存' }}</strong>
+    <p>{{ settings_feedback.message }}</p>
+    {% if settings_feedback.reenter_secrets %}<p>凭据输入已清空。若要替换，请再次填写。</p>{% endif %}
   </div>
+  {% endif %}
+{% endmacro %}
 
-  <!-- 主表单：包裹以下全部配置项 -->
-  <form data-settings-form method="post" action="/settings/sections/account" class="space-y-6">
+{% macro section_header(title, description) %}
+  <header class="settings-card-header">
+    <h2>{{ title }}</h2>
+    <p>{{ description }}</p>
+  </header>
+{% endmacro %}
 
-    <!-- 卡片 1：抓取调度与基础设置 -->
-    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-      <h2 class="text-base font-semibold text-gray-800 pb-3 border-b border-gray-100 mb-4">1. 抓取调度与网络代理</h2>
-      <div class="space-y-4">
-        <!-- 手动编辑 Cookie -->
-        <details class="group border border-gray-200 rounded-md">
-          <summary class="flex items-center justify-between px-4 py-2.5 bg-gray-50 hover:bg-gray-100 cursor-pointer rounded-md select-none text-sm font-medium text-gray-700">
-            <div class="flex items-center gap-2">
-              <span>手动编辑 / 查看闲鱼 Cookie 字符串</span>
-              {% if settings.xianyu_cookie %}
-                <span class="text-xs text-gray-400 font-mono">({{ settings.xianyu_cookie[:30] }}...)</span>
-              {% endif %}
+{% macro text_field(name, label, placeholder="", hint="") %}
+  <label class="settings-field">
+    <span>{{ label }}</span>
+    <input id="{{ name }}" name="{{ name }}" value="{{ settings[name] }}" placeholder="{{ placeholder }}" spellcheck="false">
+    {% if hint %}<small>{{ hint }}</small>{% endif %}
+  </label>
+{% endmacro %}
+
+{% macro secret_field(name, placeholder="填写凭据", hint="") %}
+  <label class="settings-field">
+    <span class="settings-field-heading">{{ credential_labels[name] }}{% if credentials[name] %}<small>已保存</small>{% endif %}</span>
+    <input id="{{ name }}" name="{{ name }}" type="password" autocomplete="new-password"
+      placeholder="{{ '留空保留已保存的值' if credentials[name] else placeholder }}">
+    {% if hint %}<small>{{ hint }}</small>{% endif %}
+  </label>
+{% endmacro %}
+
+{% macro number_field(name, label, hint="") %}
+  <label class="settings-field">
+    <span>{{ label }}</span>
+    <input name="{{ name }}" type="number" required value="{{ settings[name] }}"
+      {% if field_limits[name].ge is defined %}min="{{ field_limits[name].ge }}"{% endif %}
+      {% if field_limits[name].le is defined %}max="{{ field_limits[name].le }}"{% endif %}>
+    {% if hint %}<small>{{ hint }}</small>{% endif %}
+  </label>
+{% endmacro %}
+
+{% macro provider(target, example_model) %}
+  <div class="settings-provider">
+    <div class="settings-grid">
+      {{ text_field(target ~ '_base_url', '服务地址（Base URL）', 'https://open.bigmodel.cn/api/paas/v4') }}
+      {{ secret_field(target ~ '_api_key', '服务商提供的 API Key') }}
+      {{ text_field(target ~ '_model', '模型名称', example_model) }}
+      <label class="settings-field">
+        <span>接口协议</span>
+        <select id="{{ target }}_api_format" name="{{ target }}_api_format">
+          <option value="chat_completions" {{ 'selected' if settings[target ~ '_api_format'] == 'chat_completions' }}>Chat Completions</option>
+          <option value="responses" {{ 'selected' if settings[target ~ '_api_format'] == 'responses' }}>Responses</option>
+        </select>
+      </label>
+    </div>
+    <div class="settings-actions">
+      <button class="btn btn-sm btn-outline" type="button" id="btn-models-{{ target }}" data-model-list="{{ target }}">获取模型列表</button>
+      <button class="btn btn-sm btn-outline" type="button" id="btn-test-{{ target }}" data-model-test="{{ target }}">测试连接</button>
+    </div>
+    <p id="res-models-{{ target }}" class="settings-feedback settings-result" role="status"></p>
+    <label id="picker-{{ target }}" class="settings-field" hidden>
+      <span>从服务商提供的模型中选择</span>
+      <select id="models-{{ target }}" data-model-picker="{{ target }}"></select>
+    </label>
+    <p id="res-test-{{ target }}" class="settings-feedback settings-result" role="status"></p>
+  </div>
+{% endmacro %}
+
+{% block content %}
+<div class="settings-layout">
+  <nav aria-label="设置分类" class="settings-nav">
+    <a href="#account">账号与抓取</a>
+    <a href="#models">模型与判断</a>
+    <a href="#notifications">通知渠道</a>
+    <a href="#resources">运行资源</a>
+    <a href="#media">媒体证据</a>
+    <a href="#deployment">部署信息</a>
+  </nav>
+
+  <div class="settings-main">
+    {{ form_error("page") }}
+    <section id="account" class="settings-card surface">
+      {{ section_header('账号与抓取', '登录闲鱼，设置新任务的默认抓取方式。') }}
+      <div class="settings-card-body">
+        {% include "login_status.html" %}
+        <form data-settings-form method="post" action="/settings/sections/account" class="settings-stack">
+          <h3>抓取与代理</h3>
+          {{ form_error("account") }}
+          <div class="settings-grid">
+            <label class="settings-field">
+              <span>闲鱼搜索方式</span>
+              <select name="xianyu_search_backend">
+                <option value="auto" {{ 'selected' if settings.xianyu_search_backend == 'auto' }}>自动（HTTP 优先）</option>
+                <option value="http" {{ 'selected' if settings.xianyu_search_backend == 'http' }}>HTTP 接口</option>
+                <option value="browser" {{ 'selected' if settings.xianyu_search_backend == 'browser' }}>浏览器兼容模式</option>
+              </select>
+              <small>自动模式在接口格式变化时切换到浏览器。登录失效时本轮停止。闲鱼要求人工验证时，监控暂停，待原操作验证通过后继续。</small>
+            </label>
+            {{ number_field("xianyu_search_pages", "HTTP 搜索页数上限", "每页最多 30 条，可填写 1–5 页。") }}
+            {{ number_field("default_crawl_interval_minutes", "默认抓取间隔（分钟）", "用于新建任务。已有任务可在任务页单独调整。") }}
+            {{ number_field("default_crawl_jitter_minutes", "抓取间隔随机延迟（分钟）", "每轮额外等待 0 到此值的分钟数。") }}
+            {{ secret_field("proxy", "如 http://127.0.0.1:7890", "支持 HTTP 和 SOCKS5。清除已保存的代理后会直接连接。") }}
+          </div>
+          <details class="settings-disclosure" {% if settings_feedback.section == "account" and settings_feedback.reenter_secrets %}open{% endif %}>
+            <summary>手动填写闲鱼登录凭据</summary>
+            <div class="settings-disclosure-body">
+              <label class="settings-field">
+                <span>闲鱼 Cookie</span>
+                <textarea name="xianyu_cookie" rows="3" autocomplete="off" spellcheck="false" placeholder="{{ '留空保留已保存的 Cookie' if has_xianyu_cookie else '粘贴自己的闲鱼 Cookie' }}"></textarea>
+                <small>填写后保存，下一轮搜索会验证凭据。</small>
+              </label>
             </div>
-            <span class="text-xs text-gray-400 group-open:rotate-180 transition-transform">▼</span>
-          </summary>
-          <div class="p-4 bg-white border-t border-gray-200">
-            <textarea name="xianyu_cookie" rows="3" class="w-full border rounded p-2 font-mono text-xs focus:ring-1 focus:ring-blue-500" placeholder="留空保持已保存的 Cookie；需要替换时粘贴新值"></textarea>
-            <p class="text-xs text-gray-400 mt-1">亦可在 PC 浏览器登录 https://www.goofish.com 后抓包获取整段 Cookie 粘贴于此。</p>
+          </details>
+          {% set clear_fields = ["proxy"] %}{% include "settings_clear.html" %}
+          <div class="settings-actions"><button class="btn btn-primary" type="submit">保存账号与抓取设置</button></div>
+        </form>
+      </div>
+    </section>
+
+    <section id="models" class="settings-card surface">
+      {{ section_header('模型与判断', '填写服务地址和模型名称。可用当前填写的内容测试连接，保存后用于监控。') }}
+      <form data-settings-form method="post" action="/settings/sections/models" class="settings-card-body settings-stack">
+        {{ form_error("models") }}
+        <div class="settings-stack">
+          <div class="settings-row">
+            <h3>文本模型</h3>
+            <div class="settings-actions">
+              <button class="btn btn-sm btn-outline" type="button" data-model-preset="zhipu">填入智谱 GLM 预设</button>
+              <button class="btn btn-sm btn-outline" type="button" data-model-preset="local">使用本地中转协议</button>
+            </div>
+          </div>
+          <p class="settings-note" id="model-preset-note">使用智谱预设时，保留预填的小写模型名称。</p>
+          <p id="model-preset-status" class="settings-feedback settings-result" role="status"></p>
+          {{ provider("llm", "glm-4.7-flash") }}
+        </div>
+        <details class="settings-disclosure" {% if settings.vision_enabled or settings_feedback.section == "models" %}open{% endif %}>
+          <summary>视觉模型<span class="settings-summary-state">{{ '已启用' if saved_settings.vision_enabled else '未启用' }}</span></summary>
+          <div class="settings-disclosure-body settings-stack">
+            <label class="settings-check"><input id="vision_enabled" type="checkbox" name="vision_enabled" value="1" {% if settings.vision_enabled %}checked{% endif %}> 启用图片分析</label>
+            {{ provider("vision", "glm-4.6v-flash") }}
           </div>
         </details>
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">HTTP / SOCKS5 代理</label>
-            <input name="proxy" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.proxy }}" placeholder="如 http://127.0.0.1:7890">
-            <p class="text-xs text-gray-400 mt-1">留空直连</p>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">默认抓取间隔 (分钟)</label>
-            <input name="default_crawl_interval_minutes" type="number" min="1" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.default_crawl_interval_minutes }}">
-            <p class="text-xs text-gray-400 mt-1">用于新建任务，默认 5 分钟；已有任务请在任务页单独调整。</p>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">随机抖动浮动 (分钟)</label>
-            <input name="default_crawl_jitter_minutes" type="number" min="0" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.default_crawl_jitter_minutes }}">
-            <p class="text-xs text-gray-400 mt-1">每轮额外等待 0 到此值的分钟数，默认 0。</p>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">闲鱼搜索方式</label>
-            <select name="xianyu_search_backend" class="w-full border rounded px-3 py-1.5 text-sm bg-white">
-              <option value="auto" {{ 'selected' if settings.xianyu_search_backend == 'auto' }}>自动（HTTP 优先）</option>
-              <option value="http" {{ 'selected' if settings.xianyu_search_backend == 'http' }}>HTTP 接口</option>
-              <option value="browser" {{ 'selected' if settings.xianyu_search_backend == 'browser' }}>浏览器兼容模式</option>
-            </select>
-            <p class="text-xs text-gray-400 mt-1">按新发布搜索，仍需有效登录。自动模式仅在响应结构不兼容时改用浏览器，登录失效或验证要求会停止本轮。</p>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">HTTP 搜索页数上限</label>
-            <input name="xianyu_search_pages" type="number" min="1" max="5" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.xianyu_search_pages }}">
-            <p class="text-xs text-gray-400 mt-1">默认 2 页，每页最多 30 条。热门关键词可适当增加；平台索引、排队和后续分析仍会影响通知时效。</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 卡片 2：核心大模型与视觉品相模型 -->
-    <button class="btn btn-primary">保存账号与抓取设置</button>
-    {% set clear_fields = ['xianyu_cookie'] %}{% include 'settings_clear.html' %}
-  </form>
-  <form id="models" data-settings-form method="post" action="/settings/sections/models" class="space-y-6">
-    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-      <div class="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-        <div>
-          <h2 class="text-base font-semibold text-gray-800">2. 核心大语言模型与视觉分析</h2>
-          <p class="text-xs text-gray-500 mt-0.5">负责需求匹配、性价比综合评估及实物图片瑕疵识别</p>
-        </div>
-        <!-- 快捷填入预设 -->
-        <div class="flex items-center gap-2">
-          <span class="text-xs text-gray-400">快速填入推荐:</span>
-          <button type="button" onclick="applyPreset('zhipu')" class="text-xs bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded px-2.5 py-1 transition-colors">智谱免费模型</button>
-          <button type="button" onclick="applyPreset('local')" class="text-xs bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200 rounded px-2.5 py-1 transition-colors">本地中转/Codex</button>
-        </div>
-      </div>
-
-      <!-- 文本模型配置 -->
-      <div class="space-y-3 mb-5">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-gray-800">主文本模型 (LLM)</span>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="testConnection('llm')" id="btn-test-llm" class="text-xs btn btn-outline px-2.5 py-1">测试连接</button>
-            <span id="res-test-llm" class="text-xs font-medium"></span>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-gray-50 p-3.5 rounded-lg border border-gray-100">
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Base URL</label>
-            <input id="llm_base_url" name="llm_base_url" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.llm_base_url }}" placeholder="https://open.bigmodel.cn/api/paas/v4">
-          </div>
-          <div>
-            <div class="flex justify-between items-center mb-1">
-              <label class="block text-xs font-medium text-gray-600">API Key</label>
-              {% if settings.llm_api_key %}
-                <span class="text-xs text-green-600 font-medium">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="text-xs text-gray-400">○ 未配置</span>
-              {% endif %}
-            </div>
-            <input id="llm_api_key" name="llm_api_key" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">模型名称</label>
-            <input id="llm_model" name="llm_model" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.llm_model }}" placeholder="glm-4.7-flash">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">API 协议格式</label>
-            <select id="llm_api_format" name="llm_api_format" class="w-full border rounded px-3 py-1.5 text-sm bg-white">
-              <option value="chat_completions" {{ 'selected' if settings.llm_api_format == 'chat_completions' }}>chat_completions (OpenAI标准/智谱)</option>
-              <option value="responses" {{ 'selected' if settings.llm_api_format == 'responses' }}>responses (Codex bridge)</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <!-- 视觉模型配置 -->
-      <div class="border-t border-gray-100 pt-4">
-        <div class="flex items-center justify-between mb-3">
-          <label class="flex items-center gap-2 cursor-pointer select-none">
-            <input type="checkbox" id="vision_enabled" name="vision_enabled" value="1" {{ 'checked' if settings.vision_enabled }} onchange="toggleVisionSection()" class="rounded text-blue-600">
-            <span class="text-sm font-medium text-gray-800">启用视觉多模态品相分析（阶段二看图）</span>
-          </label>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="testConnection('vision')" id="btn-test-vision" class="text-xs btn btn-outline px-2.5 py-1">测试连接</button>
-            <span id="res-test-vision" class="text-xs font-medium"></span>
-          </div>
-        </div>
-
-        <div id="vision-panel" class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-gray-50 p-3.5 rounded-lg border border-gray-100 transition-all {% if not settings.vision_enabled %}hidden{% endif %}">
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Vision Base URL</label>
-            <input id="vision_base_url" name="vision_base_url" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.vision_base_url }}" placeholder="https://open.bigmodel.cn/api/paas/v4">
-          </div>
-          <div>
-            <div class="flex justify-between items-center mb-1">
-              <label class="block text-xs font-medium text-gray-600">Vision API Key</label>
-              {% if settings.vision_api_key %}
-                <span class="text-xs text-green-600 font-medium">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="text-xs text-gray-400">○ 未配置</span>
-              {% endif %}
-            </div>
-            <input id="vision_api_key" name="vision_api_key" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Vision 模型名称</label>
-            <input id="vision_model" name="vision_model" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.vision_model }}" placeholder="glm-4.6v-flash">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Vision API 格式</label>
-            <select id="vision_api_format" name="vision_api_format" class="w-full border rounded px-3 py-1.5 text-sm bg-white">
-              <option value="chat_completions" {{ 'selected' if settings.vision_api_format == 'chat_completions' }}>chat_completions</option>
-              <option value="responses" {{ 'selected' if settings.vision_api_format == 'responses' }}>responses</option>
-            </select>
-          </div>
-        </div>
-        <p class="text-xs text-gray-400 mt-2">关闭视觉分析后，仅依据文字描述进行品相与需求评估。</p>
-      </div>
-      <p class="text-xs text-gray-400 mt-3">免费推荐智谱 GLM（模型名必须小写）：文本 <code>glm-4.7-flash</code>、视觉 <code>glm-4.6v-flash</code>；Base URL <code>https://open.bigmodel.cn/api/paas/v4</code>。</p>
-    </div>
-
-    <!-- 卡片 3：Jev 独立判断层（实验性） -->
-    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-      <div class="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-        <div>
-          <div class="flex items-center gap-2">
-            <h2 class="text-base font-semibold text-gray-800">3. Jev 判断层</h2>
-            <span class="bg-purple-100 text-purple-700 text-xs px-2 py-0.5 rounded font-mono font-semibold">实验性</span>
-          </div>
-          <p class="text-xs text-gray-500 mt-0.5">需求匹配与性价比逐件独立评估，带置信度，低置信自动回落原模型</p>
-        </div>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="testConnection('jev')" id="btn-test-jev" class="text-xs btn btn-outline px-2.5 py-1">测试连接</button>
-          <span id="res-test-jev" class="text-xs font-medium"></span>
-        </div>
-      </div>
-
-      <!-- Jev 主开关 -->
-      <label class="flex items-center gap-2 mb-4 cursor-pointer select-none">
-        <input type="checkbox" id="jev_enabled" name="jev_enabled" value="1" {{ 'checked' if settings.jev_enabled }} onchange="toggleJevSection()" class="rounded text-purple-600">
-        <span class="text-sm font-medium text-gray-800">启用 Jev 类型化独立判断</span>
-      </label>
-
-      <!-- Jev 参数折叠区 -->
-      <div id="jev-panel" class="space-y-4 bg-purple-50/40 p-4 rounded-lg border border-purple-100 transition-all {% if not settings.jev_enabled %}hidden{% endif %}">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="block text-xs font-medium text-gray-700 mb-1">判断后端架构</label>
-            <select id="jev_backend" name="jev_backend" onchange="toggleJevBackend()" class="w-full border rounded px-3 py-1.5 text-sm bg-white">
-              <option value="adapter" {{ 'selected' if settings.jev_backend == 'adapter' }}>adapter 后端（复用主文本 LLM，免费调用）</option>
-              <option value="typesafe" {{ 'selected' if settings.jev_backend == 'typesafe' }}>typesafe 后端（官方 TypeSafe Jev 云服务直连）</option>
-            </select>
-          </div>
-
-          <!-- TypeSafe API Key 区域 -->
-          <div id="jev-key-container">
-            <div class="flex justify-between items-center mb-1">
-              <label class="block text-xs font-medium text-gray-700">TypeSafe API Key</label>
-              <div id="jev-key-status">
-                {% if settings.jev_api_key %}
-                  <span class="text-xs text-green-600 font-medium">● 已配置（留空保持不变）</span>
-                {% else %}
-                  <span class="text-xs text-gray-400">○ 未配置</span>
-                {% endif %}
+        <details class="settings-disclosure" {% if settings.jev_enabled or settings_feedback.section == "models" %}open{% endif %}>
+          <summary>Jev 独立判断<span class="settings-summary-state">{{ '已启用' if saved_settings.jev_enabled else '未启用' }}</span></summary>
+          <div class="settings-disclosure-body settings-stack">
+            <label class="settings-check"><input id="jev_enabled" type="checkbox" name="jev_enabled" value="1" {% if settings.jev_enabled %}checked{% endif %}> 启用 Jev 判断</label>
+            <p class="settings-note">逐件评估需求匹配和性价比。低于置信度阈值时，交回原模型判断。</p>
+            <div class="settings-grid">
+              <label class="settings-field">
+                <span>判断后端</span>
+                <select id="jev_backend" name="jev_backend">
+                  <option value="adapter" {{ 'selected' if settings.jev_backend == 'adapter' }}>Adapter（复用文本模型）</option>
+                  <option value="typesafe" {{ 'selected' if settings.jev_backend == 'typesafe' }}>TypeSafe（直连云服务）</option>
+                </select>
+              </label>
+              <div id="jev-key-container" {% if settings.jev_backend != 'typesafe' %}hidden{% endif %}>
+                {{ secret_field("jev_api_key", "在 TypeSafe 获取 API Key") }}
+                <a class="text-link" href="https://console.typesafe.ai/keys" target="_blank" rel="noopener noreferrer">获取 TypeSafe API Key</a>
+              </div>
+              <div class="settings-field">
+                <label for="jev_auto_threshold">置信度阈值（0.5–1.0）</label>
+                <div class="settings-range">
+                  <input id="jev_threshold_range" type="range" min="0.5" max="1" step="0.05" value="{{ settings.jev_auto_threshold }}" aria-label="调整置信度阈值">
+                  <input id="jev_auto_threshold" name="jev_auto_threshold" type="number" min="0.5" max="1" step="any" value="{{ settings.jev_auto_threshold }}">
+                </div>
               </div>
             </div>
-            <input id="jev_api_key" name="jev_api_key" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            <p class="text-xs text-gray-500 mt-1">在 <a href="https://console.typesafe.ai/keys" target="_blank" class="text-blue-600 underline">console.typesafe.ai/keys</a> 获取。</p>
-          </div>
-          <div id="jev-adapter-tip" class="hidden flex items-center p-3 rounded bg-green-50 border border-green-200 text-xs text-green-800">
-            ✓ 当前选择 Adapter 后端：自动使用上方主文本 LLM 进行评估，无需填写额外的 TypeSafe Key。
-          </div>
-        </div>
-
-        <!-- 置信度滑块与数字输入框联动 -->
-        <div class="border-t border-purple-100 pt-3">
-          <div class="flex justify-between items-center mb-1.5">
-            <label class="text-xs font-medium text-gray-700">置信度回落阈值 (Confidence Threshold)</label>
-            <span class="text-xs font-mono font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded" id="threshold-val">{{ settings.jev_auto_threshold }}</span>
-          </div>
-          <div class="flex items-center gap-3">
-            <span class="text-xs text-gray-400">宽松 0.5</span>
-            <input id="jev_threshold_range" type="range" min="0.5" max="1.0" step="0.05" value="{{ settings.jev_auto_threshold }}" oninput="syncThreshold(this.value)" class="flex-1 accent-purple-600">
-            <span class="text-xs text-gray-400">严格 1.0</span>
-            <input id="jev_auto_threshold" name="jev_auto_threshold" type="number" min="0.5" max="1.0" step="0.05" value="{{ settings.jev_auto_threshold }}" oninput="syncThreshold(this.value)" class="w-20 border rounded px-2 py-1 text-xs text-center">
-          </div>
-          <p class="text-xs text-gray-500 mt-1.5">
-            独立评估置信度低于此阈值时，自动退回原版模型评估（默认 0.85；设为 1.0 时所有判断强制回落）。
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- 卡片 4：消息推送渠道 -->
-    <button class="btn btn-primary">保存模型设置</button>
-    {% set clear_fields = ['llm_api_key', 'vision_api_key', 'jev_api_key'] %}{% include 'settings_clear.html' %}
-  </form>
-  <form id="notifications" data-settings-form method="post" action="/settings/sections/notifications" class="space-y-6">
-    <div class="bg-white rounded-lg shadow-sm border border-gray-200 p-5">
-      <div class="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
-        <div>
-          <h2 class="text-base font-semibold text-gray-800">4. 消息推送渠道</h2>
-          <p class="text-xs text-gray-500 mt-0.5">多渠道独立折叠卡片，已配置状态直接外显，无需展开即可查阅与测试</p>
-        </div>
-      </div>
-
-      <div class="space-y-3">
-
-        <!-- 渠道 1: Server酱 -->
-        <details class="group border border-gray-200 rounded-lg overflow-hidden transition-all">
-          <summary class="flex items-center justify-between px-4 py-3 bg-gray-50/80 hover:bg-gray-100/70 cursor-pointer select-none">
-            <div class="flex items-center gap-3">
-              <input type="checkbox" name="serverchan_enabled" value="1" {{ 'checked' if settings.serverchan_enabled }} onclick="event.stopPropagation()" class="rounded text-blue-600">
-              <span class="font-medium text-sm text-gray-800">Server酱 (微信推送)</span>
-              {% if settings.serverchan_sendkey %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 border border-green-200">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200">○ 未配置</span>
-              {% endif %}
-            </div>
-            <div class="flex items-center gap-3">
-              <button class="btn btn-sm btn-outline text-xs" formaction="/settings/test-notification/serverchan" formmethod="post" onclick="event.stopPropagation()">测试发送</button>
-              <span class="text-xs text-gray-400 group-open:rotate-180 transition-transform">▼</span>
-            </div>
-          </summary>
-          <div class="p-4 bg-white border-t border-gray-200 space-y-2">
-            <label class="block text-xs font-medium text-gray-600">Server酱 SendKey</label>
-            <input name="serverchan_sendkey" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            <p class="text-xs text-gray-400">可在 <a href="https://sct.ftqq.com" target="_blank" class="text-blue-600 underline">sct.ftqq.com</a> 获取 key。</p>
+            <div class="settings-actions"><button class="btn btn-sm btn-outline" type="button" id="btn-test-jev" data-model-test="jev">测试连接</button></div>
+            <p id="res-test-jev" class="settings-feedback settings-result" role="status"></p>
           </div>
         </details>
+        {% set clear_fields = ["llm_api_key", "vision_api_key", "jev_api_key"] %}{% include "settings_clear.html" %}
+        <div class="settings-actions"><button class="btn btn-primary" type="submit">保存模型设置</button></div>
+      </form>
+    </section>
 
-        <!-- 渠道 2: 企业微信群机器人 -->
-        <details class="group border border-gray-200 rounded-lg overflow-hidden transition-all">
-          <summary class="flex items-center justify-between px-4 py-3 bg-gray-50/80 hover:bg-gray-100/70 cursor-pointer select-none">
-            <div class="flex items-center gap-3">
-              <input type="checkbox" name="wecom_robot_enabled" value="1" {{ 'checked' if settings.wecom_robot_enabled }} onclick="event.stopPropagation()" class="rounded text-blue-600">
-              <span class="font-medium text-sm text-gray-800">企业微信群机器人</span>
-              {% if settings.wecom_webhook %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 border border-green-200">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200">○ 未配置</span>
-              {% endif %}
+    <section id="notifications" class="settings-card surface">
+      {{ section_header('通知渠道', '展开渠道填写凭据。测试发送使用已保存的配置。') }}
+      <form data-settings-form method="post" action="/settings/sections/notifications" class="settings-card-body settings-stack">
+        {{ form_error("notifications") }}
+        {% for channel, title, secret, toggle in [
+          ('serverchan', 'Server 酱', 'serverchan_sendkey', 'serverchan_enabled'),
+          ('wecom_robot', '企业微信群机器人', 'wecom_webhook', 'wecom_robot_enabled'),
+          ('feishu', '飞书自定义机器人', 'feishu_webhook', 'feishu_enabled'),
+          ('gotify', 'Gotify 推送服务', 'gotify_token', 'gotify_enabled')
+        ] %}
+          {% set configured = credentials[secret] and (channel != "gotify" or saved_settings.gotify_url|trim) %}
+          <details class="settings-disclosure" {% if settings_feedback.section == "notifications" %}open{% endif %}>
+            <summary>{{ title }}<span class="settings-summary-state">{{ ("已启用" if saved_settings[toggle] else "已停用") if configured else "未配置" }}</span></summary>
+            <div class="settings-disclosure-body settings-stack">
+              <label class="settings-check"><input type="checkbox" name="{{ toggle }}" value="1" {% if settings[toggle] %}checked{% endif %}> 启用{{ ' ' if channel in ("gotify", "serverchan") else '' }}{{ title }}</label>
+              <div class="settings-grid">
+                {% if channel == "gotify" %}
+                  {{ text_field("gotify_url", "Gotify 服务地址", "http://gotify") }}
+                  {{ secret_field(secret, "填写应用 Token") }}
+                  {{ number_field("gotify_priority", "通知优先级（0–10）") }}
+                {% elif channel == "feishu" %}
+                  {{ secret_field(secret, "粘贴自定义机器人 Webhook") }}
+                  {{ secret_field("feishu_secret", "填写签名密钥（可选）") }}
+                {% elif channel == "wecom_robot" %}
+                  {{ secret_field(secret, "粘贴群机器人 Webhook", "在企业微信群的「群机器人」中复制 Webhook 地址。") }}
+                {% else %}
+                  {{ secret_field(secret, "填写 SendKey") }}
+                {% endif %}
+              </div>
+              <div class="settings-actions"><button class="btn btn-sm btn-outline" type="button" data-test-notification="{{ channel }}">测试发送</button></div>
+              <p id="notification-result-{{ channel }}" class="settings-feedback settings-result" role="status"></p>
             </div>
-            <div class="flex items-center gap-3">
-              <button class="btn btn-sm btn-outline text-xs" formaction="/settings/test-notification/wecom_robot" formmethod="post" onclick="event.stopPropagation()">测试发送</button>
-              <span class="text-xs text-gray-400 group-open:rotate-180 transition-transform">▼</span>
-            </div>
-          </summary>
-          <div class="p-4 bg-white border-t border-gray-200 space-y-2">
-            <label class="block text-xs font-medium text-gray-600">群机器人 Webhook 地址</label>
-            <input name="wecom_webhook" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            <p class="text-xs text-gray-400">群设置 → 添加群机器人 → 复制 Webhook 地址即可。</p>
-          </div>
-        </details>
+          </details>
+        {% endfor %}
+        {% set clear_fields = ["serverchan_sendkey", "wecom_webhook", "feishu_webhook", "feishu_secret", "gotify_token"] %}{% include "settings_clear.html" %}
+        <div class="settings-actions"><button class="btn btn-primary" type="submit">保存通知设置</button></div>
+      </form>
+    </section>
 
-        <!-- 渠道 3: 飞书自定义机器人 -->
-        <details class="group border border-gray-200 rounded-lg overflow-hidden transition-all">
-          <summary class="flex items-center justify-between px-4 py-3 bg-gray-50/80 hover:bg-gray-100/70 cursor-pointer select-none">
-            <div class="flex items-center gap-3">
-              <input type="checkbox" name="feishu_enabled" value="1" {{ 'checked' if settings.feishu_enabled }} onclick="event.stopPropagation()" class="rounded text-blue-600">
-              <span class="font-medium text-sm text-gray-800">飞书自定义机器人</span>
-              {% if settings.feishu_webhook %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 border border-green-200">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200">○ 未配置</span>
-              {% endif %}
-            </div>
-            <div class="flex items-center gap-3">
-              <button class="btn btn-sm btn-outline text-xs" formaction="/settings/test-notification/feishu" formmethod="post" onclick="event.stopPropagation()">测试发送</button>
-              <span class="text-xs text-gray-400 group-open:rotate-180 transition-transform">▼</span>
-            </div>
-          </summary>
-          <div class="p-4 bg-white border-t border-gray-200 grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">飞书 Webhook 地址</label>
-              <input name="feishu_webhook" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">签名密钥 (Secret，可选)</label>
-              <input name="feishu_secret" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            </div>
-          </div>
-        </details>
-
-        <!-- 渠道 4: Gotify 自建推送 -->
-        <details class="group border border-gray-200 rounded-lg overflow-hidden transition-all">
-          <summary class="flex items-center justify-between px-4 py-3 bg-gray-50/80 hover:bg-gray-100/70 cursor-pointer select-none">
-            <div class="flex items-center gap-3">
-              <input type="checkbox" name="gotify_enabled" value="1" {{ 'checked' if settings.gotify_enabled }} onclick="event.stopPropagation()" class="rounded text-blue-600">
-              <span class="font-medium text-sm text-gray-800">Gotify 推送服务</span>
-              {% if settings.gotify_token %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 border border-green-200">● 已配置（留空保持不变）</span>
-              {% else %}
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200">○ 未配置</span>
-              {% endif %}
-            </div>
-            <div class="flex items-center gap-3">
-              <button class="btn btn-sm btn-outline text-xs" formaction="/settings/test-notification/gotify" formmethod="post" onclick="event.stopPropagation()">测试发送</button>
-              <span class="text-xs text-gray-400 group-open:rotate-180 transition-transform">▼</span>
-            </div>
-          </summary>
-          <div class="p-4 bg-white border-t border-gray-200 grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">Gotify 地址</label>
-              <input name="gotify_url" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.gotify_url }}" placeholder="http://gotify">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">应用 Token</label>
-              <input name="gotify_token" type="password" class="w-full border rounded px-3 py-1.5 text-sm" value="" placeholder="已配置（留空保持不变）">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">通知优先级 (0-10)</label>
-              <input name="gotify_priority" type="number" min="0" max="10" class="w-full border rounded px-3 py-1.5 text-sm" value="{{ settings.gotify_priority }}">
-            </div>
-          </div>
-        </details>
-
+    {% include "resource_settings.html" %}
+    {% include "media_settings.html" %}
+    <section id="deployment" class="settings-card surface">
+      {{ section_header('部署信息', '在环境变量或 Compose 配置中修改数据目录、数据库、端口和 noVNC。') }}
+      <div class="settings-card-body">
+        <dl class="settings-deployment">
+          <div><dt>运行方式</dt><dd>{{ {"local": "本机运行", "docker": "Docker 容器"}.get(saved_settings.runtime_mode, saved_settings.runtime_mode) }}</dd></div>
+        </dl>
       </div>
-    </div>
-
-    <!-- 底部常驻保存条 -->
-    <div class="sticky bottom-4 z-10 flex items-center justify-between bg-white/95 backdrop-blur border border-gray-200 rounded-lg p-4 shadow-md">
-      <div class="text-xs text-gray-500">
-        仅保存本分类，其他分类不受影响。凭据留空保持原值。
-      </div>
-      <button type="submit" class="btn btn-primary px-6 py-2 text-sm font-medium shadow-sm">
-        保存通知设置
-      </button>
-    </div>
-
-    {% set clear_fields = ['serverchan_sendkey', 'wecom_webhook', 'feishu_webhook', 'feishu_secret', 'gotify_token'] %}{% include 'settings_clear.html' %}
-  </form>
-
-  {% include "media_settings.html" %}
-  {% include "resource_settings.html" %}
-  <section id="deployment" class="bg-white border rounded p-5">
-    <h2 class="font-semibold">部署信息（只读）</h2>
-    <p class="text-sm">运行方式：{{ settings.runtime_mode }}。数据库、数据目录、端口与 noVNC 通过环境变量或 Compose 修改，网页不修改部署路径。</p>
-  </section>
-
+    </section>
+  </div>
 </div>
-
-<script>
-  const dirtySettingsForms = new Set();
-  document.querySelectorAll('[data-settings-form]').forEach(function(form) {
-    form.addEventListener('input', function() { dirtySettingsForms.add(form); });
-    form.addEventListener('change', function() { dirtySettingsForms.add(form); });
-    form.addEventListener('submit', function() { dirtySettingsForms.delete(form); });
-  });
-  window.addEventListener('beforeunload', function(event) {
-    if (dirtySettingsForms.size) { event.preventDefault(); event.returnValue = ''; }
-  });
-  // 1. 快捷填入模型预设
-  function applyPreset(type) {
-    if (type === 'zhipu') {
-      document.getElementById('llm_base_url').value = 'https://open.bigmodel.cn/api/paas/v4';
-      document.getElementById('llm_model').value = 'glm-4.7-flash';
-      document.getElementById('llm_api_format').value = 'chat_completions';
-      document.getElementById('vision_base_url').value = 'https://open.bigmodel.cn/api/paas/v4';
-      document.getElementById('vision_model').value = 'glm-4.6v-flash';
-      document.getElementById('vision_api_format').value = 'chat_completions';
-    } else if (type === 'local') {
-      // 通用占位：请替换为你的 OpenAI 兼容中转地址，不要写入具体内网 IP。
-      document.getElementById('llm_base_url').value = 'http://<你的中转地址>/v1';
-      document.getElementById('llm_model').value = '';
-      document.getElementById('llm_api_format').value = 'responses';
-      document.getElementById('vision_base_url').value = 'http://<你的中转地址>/v1';
-      document.getElementById('vision_model').value = '';
-      document.getElementById('vision_api_format').value = 'responses';
-    }
-  }
-
-  // 2. 视觉多模态面板展开/收起
-  function toggleVisionSection() {
-    const enabled = document.getElementById('vision_enabled').checked;
-    const panel = document.getElementById('vision-panel');
-    if (enabled) panel.classList.remove('hidden');
-    else panel.classList.add('hidden');
-  }
-
-  // 3. Jev 主面板展开/收起
-  function toggleJevSection() {
-    const enabled = document.getElementById('jev_enabled').checked;
-    const panel = document.getElementById('jev-panel');
-    if (enabled) panel.classList.remove('hidden');
-    else panel.classList.add('hidden');
-  }
-
-  // 4. Jev 后端切换（Adapter vs TypeSafe）
-  function toggleJevBackend() {
-    const backend = document.getElementById('jev_backend').value;
-    const keyBox = document.getElementById('jev-key-container');
-    const tip = document.getElementById('jev-adapter-tip');
-    if (backend === 'adapter') {
-      keyBox.classList.add('hidden');
-      tip.classList.remove('hidden');
-    } else {
-      keyBox.classList.remove('hidden');
-      tip.classList.add('hidden');
-    }
-  }
-
-  // 5. 阈值滑块与数字输入框双向同步
-  function syncThreshold(val) {
-    const num = parseFloat(val).toFixed(2);
-    document.getElementById('jev_threshold_range').value = num;
-    document.getElementById('jev_auto_threshold').value = num;
-    document.getElementById('threshold-val').textContent = num;
-  }
-
-  // 6. 测试连接请求（异步探测）
-  async function testConnection(target) {
-    const btn = document.getElementById('btn-test-' + target);
-    const res = document.getElementById('res-test-' + target);
-    btn.disabled = true;
-    btn.classList.add('opacity-50');
-    res.textContent = '测试中...';
-    res.className = 'text-xs text-blue-600 font-medium';
-
-    let url = '/settings/test-' + target;
-    let payload = {};
-    if (target === 'llm') {
-      payload = {
-        base_url: document.getElementById('llm_base_url').value,
-        api_key: document.getElementById('llm_api_key').value,
-        model: document.getElementById('llm_model').value,
-        api_format: document.getElementById('llm_api_format').value,
-      };
-    } else if (target === 'vision') {
-      payload = {
-        base_url: document.getElementById('vision_base_url').value,
-        api_key: document.getElementById('vision_api_key').value,
-        model: document.getElementById('vision_model').value,
-        api_format: document.getElementById('vision_api_format').value,
-      };
-    } else if (target === 'jev') {
-      payload = {
-        backend: document.getElementById('jev_backend').value,
-        api_key: document.getElementById('jev_api_key').value,
-      };
-    }
-
-    try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await resp.json();
-      if (data.ok) {
-        res.textContent = '✓ ' + data.msg;
-        res.className = 'text-xs text-green-600 font-medium';
-      } else {
-        res.textContent = '✕ ' + data.msg;
-        res.className = 'text-xs text-red-600 font-medium';
-      }
-    } catch (err) {
-      res.textContent = '✕ 请求出错: ' + err.message;
-      res.className = 'text-xs text-red-600 font-medium';
-    } finally {
-      btn.disabled = false;
-      btn.classList.remove('opacity-50');
-    }
-  }
-
-  // 页面加载初始态检查
-  document.addEventListener('DOMContentLoaded', function () {
-    toggleJevBackend();
-  });
-</script>
 {% endblock %}

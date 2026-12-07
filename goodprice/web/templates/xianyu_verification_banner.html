@@ -1,0 +1,13 @@
+<div id="xianyu-verification-banner" data-ui-state="{{ 'waiting_verification' if verification_pending else 'idle' }}"
+  hx-get="/xianyu/verification-status" hx-trigger="every 4s [!document.hidden]" hx-swap="outerHTML"
+  hx-vals='{"pending": {{ 'true' if verification_pending else 'false' }}}'>
+  {% if verification_pending %}
+  <div class="surface verification-banner">
+    <div>
+      <strong>闲鱼监控已暂停</strong>
+      <p>正在等待人工验证。已有记录仍可查看。</p>
+    </div>
+    <a class="btn btn-outline" href="/settings#account">前往闲鱼验证</a>
+  </div>
+  {% endif %}
+</div>

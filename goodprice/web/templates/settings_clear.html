@@ -1,6 +1,18 @@
-<details class="text-sm border rounded p-3">
-  <summary class="cursor-pointer">清除本分类的已保存凭据</summary>
-  <p class="text-xs text-gray-500 mt-2">清除后将无法使用相应登录或接口，需重新配置。</p>
-  {% for name in clear_fields %}<label class="block mt-1"><input type="checkbox" name="clear_{{ name }}" value="1"> 清除 {{ name }}</label>{% endfor %}
-  <label class="block mt-2"><input type="checkbox" name="confirm_clear" value="1"> 确认清除已勾选的凭据</label>
+{% set visible = namespace(any=false, open=false) %}
+{% for name in clear_fields %}
+  {% if credentials[name] %}{% set visible.any = true %}{% endif %}
+  {% if ('clear_' ~ name) in settings_feedback.flags %}{% set visible.open = true %}{% endif %}
+{% endfor %}
+{% if visible.any %}
+<details class="settings-disclosure settings-clear" {% if visible.open %}open{% endif %}>
+  <summary>{{ '清除已保存的代理' if clear_fields == ['proxy'] else '清除已保存的凭据' }}</summary>
+  <div class="settings-disclosure-body settings-stack">
+    <p class="settings-note">勾选要移除的项目，确认后点击本分类的保存按钮。</p>
+    {% for name in clear_fields if credentials[name] %}
+    <label class="settings-check"><input type="checkbox" name="clear_{{ name }}" value="1"
+      {% if ('clear_' ~ name) in settings_feedback.flags %}checked{% endif %}> 清除{{ ' ' if name not in ('xianyu_cookie', 'proxy') else '' }}{{ credential_labels[name] }}</label>
+    {% endfor %}
+    <label class="settings-check confirm-clear"><input type="checkbox" name="confirm_clear" value="1" {% if 'confirm_clear' in settings_feedback.flags %}checked{% endif %}> 确认清除所选内容</label>
+  </div>
 </details>
+{% endif %}

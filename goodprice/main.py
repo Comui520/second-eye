@@ -7,22 +7,26 @@ from pathlib import Path
 from typing import Optional
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from goodprice.config import Settings, get_settings
 from goodprice.db import init_db, migrate_schema
 from goodprice.media.budget import BudgetExceeded
 from goodprice.scheduler import _sync_tasks, build_scheduler
 from goodprice.services.crawl_service import CrawlService, TaskRunGuard
+from goodprice.services.media_tools_service import MediaToolsService
 from goodprice.services.seller_service import SellerService
 from goodprice.services.settings_service import SettingsService
 from goodprice.services.task_service import TaskService
 from goodprice.web.media_routes import router as media_router
 from goodprice.web.offer_routes import router as offer_router
 from goodprice.web.resource_routes import router as resource_router
-from goodprice.web.routes import router
+from goodprice.web.routes import router, templates
 from goodprice.web.settings_sections import router as settings_sections_router
 
 LOG_DIR = Path(__file__).resolve().parent.parent / "data" / "logs"
@@ -32,6 +36,8 @@ def _setup_logging(settings: Optional[Settings] = None) -> None:
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
+    # HTTPX includes the full request URL, which can contain signed query parameters.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if root.handlers:
         root.handlers.clear()
     if sys.stderr is not None:
@@ -102,7 +108,7 @@ def _make_crawl_service(session_factory, settings_service, guard):
     )
 
 
-def _make_login_session(settings_service, settings: Settings):
+def _make_login_session(settings_service, settings: Settings, *, verification_store=None, wake=None):
     from goodprice.crawler.login import LoginSession
 
     return LoginSession(
@@ -110,7 +116,39 @@ def _make_login_session(settings_service, settings: Settings):
         profile_dir=settings.data_root / "browser_profile",
         runtime_mode=settings.runtime_mode,
         novnc_enabled=settings.enable_novnc,
+        verification_store=verification_store,
+        wake=wake,
     )
+
+
+def _browser_page(request: Request) -> bool:
+    return "text/html" in request.headers.get("accept", "") and not request.url.path.startswith(("/api/", "/media/", "/static/"))
+
+
+def _page_problem(request: Request, status: int, message: str):
+    area = request.url.path.split("/", 2)[1]
+    back_label = {"tasks": "返回监控任务", "listings": "返回命中列表", "settings": "返回设置",
+                  "notifications": "返回消息通知"}.get(area)
+    return templates.TemplateResponse(request, "page_error.html", {
+        "active": area if back_label else "", "error_title": "页面不存在" if status == 404 else "操作未完成",
+        "error_message": message, "back_url": f"/{area}" if back_label else "/",
+        "back_label": back_label or "返回监控概览",
+    }, status_code=status)
+
+
+async def _handle_http_problem(request: Request, exc: StarletteHTTPException):
+    if not _browser_page(request) or not 400 <= exc.status_code < 500:
+        return await http_exception_handler(request, exc)
+    message = "链接可能已失效，可从导航重新打开页面。" if exc.status_code == 404 else "请检查输入，然后重新操作。"
+    if isinstance(exc.detail, str) and exc.detail != "Not Found":
+        message = exc.detail
+    return _page_problem(request, exc.status_code, message)
+
+
+async def _handle_invalid_page_request(request: Request, exc: RequestValidationError):
+    if not _browser_page(request):
+        return await request_validation_exception_handler(request, exc)
+    return _page_problem(request, 422, "有些输入不符合要求，请返回页面检查后重试。")
 
 
 def build_app(
@@ -133,13 +171,16 @@ def build_app(
     migrate_schema(session_factory)
 
     settings_service = SettingsService(session_factory, base=settings)
-    login_session = _make_login_session(settings_service, settings)
+    media_tools = MediaToolsService(settings_service)
     task_service = TaskService(session_factory,
         default_interval_minutes=lambda: settings_service.get().default_crawl_interval_minutes)
     guard = TaskRunGuard()
 
     from goodprice.execution.pipeline import build_pipeline
     task_queue = (execution_factory or build_pipeline)(session_factory, settings_service)
+    verification_store = getattr(task_queue, "store", None)
+    login_session = _make_login_session(settings_service, settings, verification_store=verification_store,
+                                        wake=getattr(task_queue, "wake", None))
     guard.provider = task_queue.running_ids
     scheduler = (
         build_scheduler(session_factory, task_queue.submit, task_service,
@@ -155,6 +196,7 @@ def build_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        media_tools.start()
         task_queue.start()
         try:
             if scheduler is not None:
@@ -162,6 +204,7 @@ def build_app(
                 app.state.scheduler.start()
             yield
         finally:
+            media_tools.stop()
             login_session.stop()
             try:
                 if scheduler is not None and scheduler.running:
@@ -170,6 +213,8 @@ def build_app(
                 task_queue.stop()
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app.add_exception_handler(StarletteHTTPException, _handle_http_problem)
+    app.add_exception_handler(RequestValidationError, _handle_invalid_page_request)
     @app.exception_handler(BudgetExceeded)
     async def media_busy_handler(request, exc):
         return JSONResponse({"detail": "媒体处理繁忙或磁盘预算不足，请稍后重试"},
@@ -177,6 +222,7 @@ def build_app(
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "web" / "static")), name="static")
     app.state.session_factory = session_factory
     app.state.settings_service = settings_service
+    app.state.media_tools = media_tools
     app.state.task_service = task_service
     app.state.run_job = task_queue.submit
     app.state.run_reanalyze = task_queue.submit_reanalysis
@@ -185,6 +231,7 @@ def build_app(
     app.state.guard = guard
     app.state.sync_scheduler = sync_scheduler
     app.state.task_queue = task_queue
+    app.state.xianyu_verification_store = verification_store
     app.state.login_session = login_session
     app.include_router(router)
     app.include_router(offer_router)

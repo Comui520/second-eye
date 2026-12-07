@@ -1,16 +1,82 @@
-<div id="login-status">
-{% if login_status == 'running' %}
-  <div class="bg-blue-50 text-blue-800 rounded px-3 py-2 text-sm mt-2" hx-get="/settings/login-status" hx-trigger="every 2s" hx-target="#login-status" hx-swap="outerHTML">
-    {{ login_message }}
-    {% if login_remote and login_browser_accessible %}
-      请打开 <a class="underline font-medium" target="_blank" href="{{ request.url.scheme }}://{{ request.url.hostname }}:{{ novnc_port }}/vnc.html">{{ request.url.hostname }}:{{ novnc_port }}/vnc.html</a> 查看浏览器窗口，完成登录后会自动保存 Cookie。
-    {% elif not login_remote %}
-      请在本机新打开的浏览器窗口中扫码或登录，完成后会自动保存 Cookie。
+<div id="login-status" class="settings-account settings-stack" data-ui-state="{{ login_status }}" data-login-browser="{{ login_browser_name }}" aria-live="polite"
+  hx-get="/settings/login-status"
+  hx-trigger="{% if login_status == 'running' or verification_pending %}every 2s [!document.hidden], {% endif %}xianyu-verification-changed from:body"
+  hx-vals='{"known": "{{ login_view }}"}' hx-swap="outerHTML">
+  <div class="settings-row">
+    <div class="settings-stack">
+      <div class="settings-actions">
+        <h3>闲鱼账号</h3>
+        <span class="settings-tag">{{ '已保存登录凭据' if has_xianyu_cookie else '尚未登录' }}</span>
+        {% if login_browser_accessible %}<span class="settings-tag">验证浏览器 {{ login_browser_name }}</span>{% endif %}
+      </div>
+      {% if not verification_pending and login_status != 'running' and login_browser_accessible %}
+      <p class="settings-note">一键登录会打开闲鱼窗口。扫码后按窗口提示确认，等待验证通过。</p>
+      {% endif %}
+    </div>
+    {% if login_browser_accessible %}
+    <form method="post" action="/settings/login">
+      <button type="submit" class="btn {{ 'btn-primary' if verification_pending else ('btn-outline' if has_xianyu_cookie else 'btn-green') }}" {% if login_status == 'running' %}disabled{% endif %}>
+        {% if verification_pending and (login_status != 'running' or verification_status) %}
+        {{ '验证窗口已打开' if login_status == 'running' else '打开闲鱼验证窗口' }}
+        {% else %}
+        {{ '正在验证登录' if login_status == 'running' else ('重新扫码登录' if has_xianyu_cookie else '打开浏览器扫码登录') }}
+        {% endif %}
+      </button>
+    </form>
     {% endif %}
   </div>
-{% elif login_status == 'success' %}
-  <div class="bg-green-50 text-green-800 rounded px-3 py-2 text-sm mt-2">登录成功，Cookie 已保存。</div>
-{% elif login_status == 'error' %}
-  <div class="bg-red-50 text-red-700 rounded px-3 py-2 text-sm mt-2">{{ login_message }}</div>
-{% endif %}
+  {% if login_chrome_download_url and login_browser_name != 'Chrome' %}
+  <p class="settings-note">推荐搭配 Google Chrome 使用。安装后重新打开闲鱼验证窗口。 <a href="{{ login_chrome_download_url }}" class="text-link" target="_blank" rel="noopener noreferrer">Chrome 官方下载</a></p>
+  {% endif %}
+  {% if verification_pending %}
+    <div class="settings-feedback settings-verification">
+      <strong>监控正在等待闲鱼验证</strong>
+      <p>待验证操作为{{ verification_stage }}{% if verification_target %}（<bdi>{{ verification_target }}</bdi>）{% endif %}。</p>
+      <p>请在闲鱼窗口按页面提示完成验证，然后点击「验证完成，继续监控」。应用确认原操作成功后会继续处理队列。</p>
+    </div>
+  {% endif %}
+  {% if login_remote and not login_browser_accessible %}
+    <div class="settings-feedback">
+      <p>容器浏览器无法直接弹到 Windows 桌面或其他宿主机桌面。{{ '临时打开 noVNC 后完成闲鱼验证。' if verification_pending else '临时打开 noVNC 后扫码登录。' }}</p>
+      <p>Windows 运行 <code>.\scripts\start-docker.ps1 -Login</code>。Linux 或 NAS 运行 <code>./scripts/start-docker.sh --login</code>。{{ '验证' if verification_pending else '登录' }}完成后用普通启动命令关闭 noVNC。</p>
+    </div>
+  {% elif not login_browser_accessible %}
+    <p class="settings-note">{% if verification_pending %}闲鱼验证窗口暂不可用。请重启应用后再试。{% else %}{{ login_unavailable_reason }}。可在下方手动填写闲鱼 Cookie。{% endif %}</p>
+  {% endif %}
+  {% if login_status == 'running' %}
+    <div class="settings-feedback settings-feedback-action">
+      <p>{{ login_message }}</p>
+      {% if login_remote and login_browser_accessible %}
+      <a class="btn btn-sm btn-outline" target="_blank" rel="noopener" href="{{ request.url.scheme }}://{{ request.url.hostname }}:{{ novnc_port }}/vnc.html">打开 noVNC {{ '验证' if verification_pending and verification_status else '登录' }}窗口</a>
+      {% endif %}
+    </div>
+  {% elif login_status == 'success' and not verification_pending %}
+    <div class="settings-feedback settings-feedback-action">
+      {% if verification_status %}
+      <p>闲鱼验证已通过，监控已恢复。</p>
+      <a class="btn btn-sm btn-outline" href="/tasks">查看监控任务 <span aria-hidden="true">→</span></a>
+      {% else %}
+      <p>闲鱼接口验证已通过，Cookie 已保存。</p>
+      <a class="btn btn-sm btn-outline" href="/?guide=1#first-run">继续首次搜索 <span aria-hidden="true">→</span></a>
+      {% endif %}
+    </div>
+  {% elif login_status == 'error' and verification_status == verification_pending %}
+    <div class="settings-feedback" role="alert"><strong>{{ '闲鱼验证未完成' if verification_pending else '登录未完成' }}</strong><p>{{ login_message }}</p></div>
+  {% endif %}
+  {% set clear_error = settings_feedback is defined and settings_feedback.action == 'clear-cookie' %}
+  {% if has_xianyu_cookie and login_status != 'running' %}
+    <details class="settings-disclosure settings-clear" {% if clear_error %}open{% endif %}>
+      <summary>清除闲鱼登录凭据</summary>
+      <div class="settings-disclosure-body">
+        <form class="settings-stack" method="post" action="/settings/sections/account" data-settings-form>
+          {% if clear_error %}{{ form_error('account', 'clear-cookie') }}{% endif %}
+          <input type="hidden" name="clear_xianyu_cookie" value="1">
+          <label class="settings-check"><input type="checkbox" name="confirm_clear" value="1" required> 确认清除闲鱼登录凭据</label>
+          <div class="settings-actions"><button type="submit" class="btn btn-sm btn-outline-red">清除登录凭据</button></div>
+        </form>
+      </div>
+    </details>
+  {% elif clear_error %}
+    {{ form_error('account', 'clear-cookie') }}
+  {% endif %}
 </div>
