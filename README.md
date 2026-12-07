@@ -11,13 +11,17 @@
 
 SecondEye 是一个本地开源工具，用于按关键词和价格区间监控闲鱼商品。可配置 LLM 做需求匹配、品相分析和批量性价比判断，并通过多种通知渠道推送结果。
 
-**[图文使用教程](docs/guide.md)** · [Windows x64 下载](https://github.com/Comui520/second-eye/releases/latest) · [Docker 启动](#快速开始docker-compose) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
-
-![SecondEye 工作台与第一次搜索引导](docs/images/guide/first-search.png)
+**[实机演示](#实机演示)** · [图文使用教程](docs/guide.md) · [Windows x64 下载](https://github.com/Comui520/second-eye/releases/latest) · [Docker 启动](#快速开始docker-compose) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
 项目以 **Python + FastAPI + SQLite + Playwright** 为核心，不需要 Node.js/npm。Cookie、任务和分析结果默认保存在部署机器的本地数据库中。
 
 > 本项目仅供个人学习和研究使用。请遵守闲鱼及相关平台的服务条款，控制访问频率并自行承担账号使用风险。
+
+## 实机演示
+
+[![打开 SecondEye 二手机械键盘实录](docs/images/keyboard-demo-cover.jpg)](https://github.com/Comui520/second-eye/releases/download/v0.4.1/SecondEye-v0.4.1-keyboard-demo-zh.mp4)
+
+[下载演示视频（MP4）](https://github.com/Comui520/second-eye/releases/download/v0.4.1/SecondEye-v0.4.1-keyboard-demo-zh.mp4) · 6 分 08 秒 · 普通话男声与中文字幕
 
 ## 功能概览
 
