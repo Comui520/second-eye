@@ -26,3 +26,10 @@ def test_empty_target_does_not_invent_restrictions():
 
 def test_model_and_capacity_can_be_in_one_target_phrase():
     assert match_variant("iPhone 15 256GB", {"型号": "iPhone 15", "容量": "256GB"}, "") == "matched"
+
+
+def test_fullwidth_separator_and_capacity_in_target():
+    attrs = {"型号": "iPhone 15", "容量": "256GB"}
+    assert match_variant("iPhone 15／256GB", attrs, "") == "matched"
+    assert match_variant("iPhone 15 ２５６ＧＢ", attrs, "") == "matched"
+    assert match_variant("iPhone 15／１２８ＧＢ", attrs, "") == "mismatched"
